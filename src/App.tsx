@@ -6,10 +6,10 @@ import {simEventLog} from "./assets/simEventLog";
 import {BottomControlBar} from "./components/BottomControlBar";
 import {ErrorDialog} from "./components/ErrorDialog";
 import {EventLogDialog} from "./components/EventLogDialog";
-import {MainMenu, MainMenuSettings} from "./components/MainMenu";
+import MainMenu, {MainMenuSettings} from "./components/MainMenu";
 import {MapDialog} from "./components/MapDialog";
 import {MinimapRadar} from "./components/MinimapRadar";
-import {SidebarPaneId, SidebarPanel} from "./components/SidebarPanel";
+import {SidebarPane, SidebarPanel} from "./components/SidebarPanel";
 import {TopStatusHud} from "./components/TopStatusHud";
 import {ValidatorDialog} from "./components/ValidatorDialog";
 import {DevEditorState} from "./sim/devEditorController";
@@ -125,11 +125,11 @@ export default function App() {
 	const [loadingAssets, setLoadingAssets] = useState(true);
 	const [snapshot, setSnapshot] = useState<SimSnapshot>(INITIAL_SNAPSHOT);
 	const [devState, setDevState] = useState<DevEditorState | null>(null);
-	const [openPanes, setOpenPanes] = useState<SidebarPaneId[]>(["units"]);
+	const [openPanes, setOpenPanes] = useState<SidebarPane[]>([SidebarPane.UNITS]);
 	const [minimizedPanes, setMinimizedPanes] = useState<
-		Partial<Record<SidebarPaneId, boolean>>
+		Partial<Record<SidebarPane, boolean>>
 	>({});
-	const openPanesRef = useRef<SidebarPaneId[]>(["units"]);
+	const openPanesRef = useRef<SidebarPane[]>([SidebarPane.UNITS]);
 	openPanesRef.current = openPanes;
 	const [errorDialogOpen, setErrorDialogOpen] = useState(false);
 	const [eventLogOpen, setEventLogOpen] = useState(false);
@@ -218,7 +218,7 @@ export default function App() {
 			(nextDev) => setDevState(nextDev),
 		);
 		engineRef.current = engine;
-		engine.getDevEditor()?.setActive(openPanesRef.current.includes("devtools"));
+		engine.getDevEditor()?.setActive(openPanesRef.current.includes(SidebarPane.DEVTOOLS));
 
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (
@@ -230,8 +230,8 @@ export default function App() {
 			}
 			if (keybindStore.matchesEvent(e, "toggleHud")) {
 				setOpenPanes((prev) => {
-					const next: SidebarPaneId[] = prev.length > 0 ? [] : ["units"];
-					engine.getDevEditor()?.setActive(next.includes("devtools"));
+					const next: SidebarPane[] = prev.length > 0 ? [] : [SidebarPane.UNITS];
+					engine.getDevEditor()?.setActive(next.includes(SidebarPane.DEVTOOLS));
 					return next;
 				});
 			} else if (keybindStore.matchesEvent(e, "spawnCrime")) {
@@ -290,14 +290,14 @@ export default function App() {
 	}, [preflightResult]);
 
 	const handleTogglePane = useCallback(
-		(pane: SidebarPaneId) => {
+		(pane: SidebarPane) => {
 			const isOpen = openPanes.includes(pane);
 			const isMinimized = Boolean(minimizedPanes[pane]);
 
 			if (!isOpen) {
 				setOpenPanes((prev) => {
 					const next = [...prev, pane];
-					engineRef.current?.getDevEditor()?.setActive(next.includes("devtools"));
+					engineRef.current?.getDevEditor()?.setActive(next.includes(SidebarPane.DEVTOOLS));
 					return next;
 				});
 				setMinimizedPanes((m) => ({...m, [pane]: false}));
@@ -307,7 +307,7 @@ export default function App() {
 			} else {
 				setOpenPanes((prev) => {
 					const next = prev.filter((id) => id !== pane);
-					engineRef.current?.getDevEditor()?.setActive(next.includes("devtools"));
+					engineRef.current?.getDevEditor()?.setActive(next.includes(SidebarPane.DEVTOOLS));
 					return next;
 				});
 			}
@@ -315,19 +315,19 @@ export default function App() {
 		[openPanes, minimizedPanes],
 	);
 
-	const handleClosePane = useCallback((pane: SidebarPaneId) => {
+	const handleClosePane = useCallback((pane: SidebarPane) => {
 		setOpenPanes((prev) => {
 			const next = prev.filter((id) => id !== pane);
-			engineRef.current?.getDevEditor()?.setActive(next.includes("devtools"));
+			engineRef.current?.getDevEditor()?.setActive(next.includes(SidebarPane.DEVTOOLS));
 			return next;
 		});
 	}, []);
 
-	const handleToggleMinimizePane = useCallback((pane: SidebarPaneId) => {
+	const handleToggleMinimizePane = useCallback((pane: SidebarPane) => {
 		setMinimizedPanes((prev) => ({...prev, [pane]: !prev[pane]}));
 	}, []);
 
-	const handleFocusPane = useCallback((pane: SidebarPaneId) => {
+	const handleFocusPane = useCallback((pane: SidebarPane) => {
 		setOpenPanes((prev) => {
 			if (prev[prev.length - 1] === pane) return prev;
 			return [...prev.filter((id) => id !== pane), pane];
@@ -431,7 +431,7 @@ export default function App() {
 	}, []);
 
 	const handleJumpToValidationIssue = useCallback((issue: ValidationIssue) => {
-		setOpenPanes((prev) => [...prev.filter((id) => id !== "devtools"), "devtools"]);
+		setOpenPanes((prev) => [...prev.filter((id) => id !== SidebarPane.DEVTOOLS), SidebarPane.DEVTOOLS]);
 		setMinimizedPanes((m) => ({...m, devtools: false}));
 		const dev = engineRef.current?.getDevEditor();
 		if (!dev) return;

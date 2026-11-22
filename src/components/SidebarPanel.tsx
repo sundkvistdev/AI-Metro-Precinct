@@ -39,24 +39,25 @@ import {
 import {AssetManagerPane} from "./AssetManagerPane";
 import {DevToolsPane, DevToolsPaneProps} from "./DevToolsPane";
 
-export type SidebarPaneId =
-	| "units"
-	| "dispatch"
-	| "world"
-	| "settings"
-	| "assets"
-	| "devtools";
+export enum SidebarPane {
+	UNITS = "units",
+	DISPATCH = "dispatch",
+	WORLD = "world",
+	SETTINGS = "settings",
+	ASSETS = "assets",
+	DEVTOOLS = "devtools",
+}
 
 export interface SidebarPanelProps {
 	snapshot: SimSnapshot;
-	openPanes: SidebarPaneId[];
-	minimizedPanes: Partial<Record<SidebarPaneId, boolean>>;
+	openPanes: SidebarPane[];
+	minimizedPanes: Partial<Record<SidebarPane, boolean>>;
 	loadedAssets: LoadedJsonAssets | null;
 	assetBusy: boolean;
-	onTogglePane: (pane: SidebarPaneId) => void;
-	onClosePane: (pane: SidebarPaneId) => void;
-	onToggleMinimizePane: (pane: SidebarPaneId) => void;
-	onFocusPane: (pane: SidebarPaneId) => void;
+	onTogglePane: (pane: SidebarPane) => void;
+	onClosePane: (pane: SidebarPane) => void;
+	onToggleMinimizePane: (pane: SidebarPane) => void;
+	onFocusPane: (pane: SidebarPane) => void;
 	onSelectUnit: (id: string) => void;
 	onSetUnitBaseColor: (unitId: string, colorHex: number) => void;
 	onSetLightbarById: (lightbarId: string) => void;
@@ -100,15 +101,16 @@ const STATUS_LABELS: Record<UnitStatus, string> = {
 	[UnitStatus.Returning]: "Returning",
 };
 
+export interface SidebarPaneMeta {
+	title: string;
+	icon: React.ReactNode;
+	defaultPos: { x: number; y: number };
+	defaultSize: { w: number; h: number };
+	minSize: { w: number; h: number };
+}
+
 const PANE_META: Record<
-	SidebarPaneId,
-	{
-		title: string;
-		icon: React.ReactNode;
-		defaultPos: { x: number; y: number };
-		defaultSize: { w: number; h: number };
-		minSize: { w: number; h: number };
-	}
+	SidebarPane, SidebarPaneMeta
 > = {
 	units: {
 		title: "Patrol Units",
@@ -157,7 +159,7 @@ const PANE_META: Record<
 	},
 };
 
-type IngameSettingsTab = "sim" | "audio" | "graphics" | "keybinds" | "hud";
+type InGameSettingsTab = "sim" | "audio" | "graphics" | "keybinds" | "hud";
 
 export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 	const {
@@ -201,7 +203,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 		devTools,
 	} = props;
 
-	const [settingsTab, setSettingsTab] = useState<IngameSettingsTab>("sim");
+	const [settingsTab, setSettingsTab] = useState<InGameSettingsTab>("sim");
 	const [capturingKeyFor, setCapturingKeyFor] = useState<KeybindActionId | null>(null);
 	const hud = useHudLayout();
 	const keybinds = useKeybinds();
@@ -260,9 +262,9 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 		devTools.state?.dirtyAudio,
 	);
 
-	const renderPaneBody = (paneId: SidebarPaneId): React.ReactNode => {
+	const renderPaneBody = (paneId: SidebarPane): React.ReactNode => {
 		switch (paneId) {
-			case "units":
+			case SidebarPane.UNITS:
 				return (
 					<div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
 						<div className="space-y-1">
@@ -449,7 +451,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 					</div>
 				);
 
-			case "dispatch":
+			case SidebarPane.DISPATCH:
 				return (
 					<div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
 						<div className="space-y-2 text-xs">
@@ -728,7 +730,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 					</div>
 				);
 
-			case "world":
+			case SidebarPane.WORLD:
 				return (
 					<div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
 						<div className="space-y-2 text-xs">
@@ -902,7 +904,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 					</div>
 				);
 
-			case "settings":
+			case SidebarPane.SETTINGS:
 				return (
 					<div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
 						<div className="space-y-2 text-xs">
@@ -1216,7 +1218,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 					</div>
 				);
 
-			case "assets":
+			case SidebarPane.ASSETS:
 				return (
 					<div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
 						<AssetManagerPane
@@ -1258,7 +1260,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 					aria-label="Simulation control panes"
 					className="pointer-events-auto ui-panel flex flex-col divide-y divide-zinc-600 shadow-lg shrink-0"
 				>
-					{(Object.keys(PANE_META) as SidebarPaneId[]).map((id) => {
+					{(Object.keys(PANE_META) as SidebarPane[]).map((id) => {
 						const isOpen = openPanes.includes(id);
 						const isCollapsed = Boolean(isOpen && minimizedPanes[id]);
 						const badge = id === "assets" && snapshot.assetIssues.length > 0;

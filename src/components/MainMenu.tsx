@@ -41,26 +41,27 @@ export interface MainMenuSettings {
 	experimentalComplexMeshes: boolean;
 }
 
-type SettingsTabId =
-	| "pack"
-	| "simulation"
-	| "tactical"
-	| "audio"
-	| "graphics"
-	| "keybinds"
-	| "hud"
-	| "experimental";
+export enum SettingsTab {
+	PACK = "pack",
+	SIMULATION = "simulation",
+	TACTICAL = "tactical",
+	AUDIO = "audio",
+	GRAPHICS = "graphics",
+	KEYBINDS = "keybinds",
+	HUD = "hud",
+	EXPERIMENTAL = "experimental",
+}
 
-const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
-	{id: "pack", label: "Maps & Pack"},
-	{id: "simulation", label: "Simulation"},
-	{id: "tactical", label: "Tactical"},
-	{id: "audio", label: "Audio"},
-	{id: "graphics", label: "Graphics"},
-	{id: "keybinds", label: "Keybinds"},
-	{id: "hud", label: "HUD"},
-	{id: "experimental", label: "Experimental"},
-];
+const SETTINGS_TAB_LABEL_MAP: Record<SettingsTab, string> = {
+	[SettingsTab.PACK]: "Maps & Pack",
+	[SettingsTab.SIMULATION]: "Simulation",
+	[SettingsTab.TACTICAL]: "Tactical",
+	[SettingsTab.AUDIO]: "Audio",
+	[SettingsTab.GRAPHICS]: "Graphics",
+	[SettingsTab.KEYBINDS]: "Keybinds",
+    [SettingsTab.HUD]: "HUD",
+	[SettingsTab.EXPERIMENTAL]: "Experimental",
+};
 
 export interface MainMenuProps {
 	assetResult: AssetLoadResult | null;
@@ -74,7 +75,7 @@ export interface MainMenuProps {
 	onReloadDefaultPack: () => void;
 }
 
-export const MainMenu: React.FC<MainMenuProps> = ({
+const MainMenu: React.FC<MainMenuProps> = ({
 	                                                  assetResult,
 	                                                  loadingAssets,
 	                                                  settings,
@@ -86,7 +87,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 	                                                  onReloadDefaultPack,
                                                   }) => {
 	const [showSettings, setShowSettings] = useState(false);
-	const [settingsTab, setSettingsTab] = useState<SettingsTabId>("pack");
+	const [settingsTab, setSettingsTab] = useState<SettingsTab>(SettingsTab.PACK);
 	const [capturingKeyFor, setCapturingKeyFor] = useState<KeybindActionId | null>(null);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const hud = useHudLayout();
@@ -285,18 +286,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 						{/* Horizontal Single-Line Tab Bar */}
 						<div
 							className="flex overflow-x-auto border border-zinc-600 bg-zinc-900/70 p-0.5 gap-0.5 shrink-0">
-							{SETTINGS_TABS.map((t) => (
+							{Object.entries(SETTINGS_TAB_LABEL_MAP).map(([key, value]) => (
 								<button
-									key={t.id}
+									key={key}
 									type="button"
-									onClick={() => setSettingsTab(t.id)}
+									onClick={() => setSettingsTab(key as SettingsTab)}
 									className={`flex-1 px-2 py-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer rounded-none ${
-										settingsTab === t.id
+										settingsTab === key
 											? "bg-zinc-200 text-zinc-900 font-semibold"
 											: "text-zinc-300 hover:bg-zinc-700/70"
 									}`}
 								>
-									{t.label}
+									{value}
 								</button>
 							))}
 						</div>
@@ -991,3 +992,5 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 		</div>
 	);
 };
+
+export default MainMenu;
