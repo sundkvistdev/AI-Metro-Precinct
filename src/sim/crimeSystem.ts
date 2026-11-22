@@ -1,1426 +1,1395 @@
-import * as THREE from 'three';
+import * as THREE from "three";
+import {AssetIssue, CustomMapAsset, EngineConfigAsset, LoadedJsonAssets} from "../assets/assetTypes";
+import {JsonAudioSynth} from "../assets/jsonAudioSynth";
+import {simEventLog} from "../assets/simEventLog";
+import {TextureRegistry} from "../assets/textureRegistry";
+import {StaticObstacleBVH} from "./bvh";
+import {CombatSystem} from "./combatSystem";
+import {AvoidanceVehicleProxy, computeAvoidanceSteerAndSpeed, updateImpatienceAndReverse} from "./drivingAvoidance";
+import {isPointNearArmedNailMat} from "./nailMatSystem";
+import {dismountUnit, dispatchNearestUnit} from "./policeUnitSystem";
+import {getSurfaceHeight, TownRoadGraph, WorldConfig} from "./roadGraph";
+import {disposeGroupContents, SceneWorldHierarchy} from "./sceneHierarchy";
 import {
-  AssetIssue,
-  CustomMapAsset,
-  EngineConfigAsset,
-  LoadedJsonAssets,
-} from '../assets/assetTypes';
-import { JsonAudioSynth } from '../assets/jsonAudioSynth';
-import { simEventLog } from '../assets/simEventLog';
-import { TextureRegistry } from '../assets/textureRegistry';
-import { StaticObstacleBVH } from './bvh';
-import { CombatSystem } from './combatSystem';
-import {
-  AvoidanceVehicleProxy,
-  computeAvoidanceSteerAndSpeed,
-  updateImpatienceAndReverse,
-} from './drivingAvoidance';
-import { isPointNearArmedNailMat } from './nailMatSystem';
-import { dismountUnit, dispatchNearestUnit } from './policeUnitSystem';
-import { getSurfaceHeight, TownRoadGraph, WorldConfig } from './roadGraph';
-import { disposeGroupContents, SceneWorldHierarchy } from './sceneHierarchy';
-import {
-  ActiveCrime,
-  AssailantActor,
-  CivilianVehicle,
-  NailMatActor,
-  OfficerActor,
-  PedestrianActor,
-  PersistentCorpse,
-  PersistentWreck,
-  PoliceUnit,
-  resolveCrimePrimaryAssailant,
-  resolveUnitOfficers,
-} from './simActors';
-import {
-  CrimeType,
-  DrivingMode,
-  IncidentStatus,
-  UnitStatus,
-  UrgencyLevel,
-  WeaponKind,
-  WeatherCondition,
-} from './types';
-import {
-  CivilianCarRig,
-  createCivilianCar,
-  createHumanoid,
-  HumanoidRig,
-} from './vehicleModels';
-import {
-  applyVehicleWheelVisuals,
-  createVehicleDynState,
-  normalizeAngle,
-  stepVehicleDynamics,
-} from './vehiclePhysics';
-import {
-  createRagdollState,
-  SimVfxManager,
-  stepRagdollPhysics,
-} from './vfx';
+	ActiveCrime,
+	AssailantActor,
+	CivilianVehicle,
+	NailMatActor,
+	OfficerActor,
+	PedestrianActor,
+	PersistentCorpse,
+	PersistentWreck,
+	PoliceUnit,
+	resolveCrimePrimaryAssailant,
+	resolveUnitOfficers,
+} from "./simActors";
+import {CrimeType, DrivingMode, UnitStatus, UrgencyLevel, WeaponKind, WeatherCondition} from "./types";
+import {CivilianCarRig, createCivilianCar, createHumanoid, HumanoidRig} from "./vehicleModels";
+import {applyVehicleWheelVisuals, createVehicleDynState, normalizeAngle, stepVehicleDynamics} from "./vehiclePhysics";
+import {createRagdollState, SimVfxManager, stepRagdollPhysics} from "./vfx";
 
 let assailantIdSeq = 1;
 
 function disposeEntityObject(obj: THREE.Object3D): void {
-  const wrapper = new THREE.Group();
-  wrapper.add(obj);
-  disposeGroupContents(wrapper);
+	const wrapper = new THREE.Group();
+	wrapper.add(obj);
+	disposeGroupContents(wrapper);
 }
 
 export function computeUrgencyLevel(urgency: number): UrgencyLevel {
-  if (urgency >= 86) return 'critical';
-  if (urgency >= 66) return 'high';
-  if (urgency >= 42) return 'medium';
-  return 'low';
+	if (urgency >= 86) return "critical";
+	if (urgency >= 66) return "high";
+	if (urgency >= 42) return "medium";
+	return "low";
 }
 
 function computeInitialUrgency(
-  type: CrimeType,
-  weaponKind: WeaponKind,
-  rng: () => number,
+	type: CrimeType,
+	weaponKind: WeaponKind,
+	rng: () => number,
 ): number {
-  let base = 50;
-  switch (type) {
-    case CrimeType.StorefrontHeist:
-      base = 34 + Math.round(rng() * 18);
-      break;
-    case CrimeType.StreetAssault:
-      base = 52 + Math.round(rng() * 16);
-      break;
-    case CrimeType.ArmedRobbery:
-      base = 66 + Math.round(rng() * 14);
-      break;
-    case CrimeType.ShotsFired:
-      base = 76 + Math.round(rng() * 16);
-      break;
-    case CrimeType.VehiclePursuit:
-      base = 72 + Math.round(rng() * 16);
-      break;
-  }
-  if (weaponKind === 'rifle' && type !== CrimeType.VehiclePursuit) {
-    base += 10;
-  }
-  return THREE.MathUtils.clamp(base, 15, 96);
+	let base = 50;
+	switch (type) {
+		case CrimeType.StorefrontHeist:
+			base = 34 + Math.round(rng() * 18);
+			break;
+		case CrimeType.StreetAssault:
+			base = 52 + Math.round(rng() * 16);
+			break;
+		case CrimeType.ArmedRobbery:
+			base = 66 + Math.round(rng() * 14);
+			break;
+		case CrimeType.ShotsFired:
+			base = 76 + Math.round(rng() * 16);
+			break;
+		case CrimeType.VehiclePursuit:
+			base = 72 + Math.round(rng() * 16);
+			break;
+	}
+	if (weaponKind === "rifle" && type !== CrimeType.VehiclePursuit) {
+		base += 10;
+	}
+	return THREE.MathUtils.clamp(base, 15, 96);
 }
 
 function attachWeaponAndRingToConvertedPed(
-  rig: HumanoidRig,
-  weaponKind: WeaponKind,
+	rig: HumanoidRig,
+	weaponKind: WeaponKind,
 ): void {
-  if (!rig.muzzleFlash) {
-    const gunMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.82,
-      roughness: 0.28,
-    });
-    const gripMat = new THREE.MeshStandardMaterial({
-      color: 0x0f131a,
-      roughness: 0.75,
-    });
-    const barrelLen = weaponKind === 'rifle' ? 0.52 : 0.28;
-    const barrel = new THREE.Mesh(
-      new THREE.BoxGeometry(0.048, barrelLen, 0.072),
-      gunMat,
-    );
-    barrel.position.set(0, -0.49 - barrelLen * 0.35, 0.045);
-    barrel.castShadow = true;
-    const grip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.042, 0.075, 0.12),
-      gripMat,
-    );
-    grip.position.set(0, -0.48, -0.035);
-    const flash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
-    );
-    flash.position.set(0, -0.58 - barrelLen * 0.65, 0.045);
-    flash.visible = false;
-    rig.rightArm.add(barrel);
-    rig.rightArm.add(grip);
-    rig.rightArm.add(flash);
-    rig.muzzleFlash = flash;
-  }
+	if (!rig.muzzleFlash) {
+		const gunMat = new THREE.MeshStandardMaterial({
+			color: 0x1e293b,
+			metalness: 0.82,
+			roughness: 0.28,
+		});
+		const gripMat = new THREE.MeshStandardMaterial({
+			color: 0x0f131a,
+			roughness: 0.75,
+		});
+		const barrelLen = weaponKind === "rifle" ? 0.52 : 0.28;
+		const barrel = new THREE.Mesh(
+			new THREE.BoxGeometry(0.048, barrelLen, 0.072),
+			gunMat,
+		);
+		barrel.position.set(0, -0.49 - barrelLen * 0.35, 0.045);
+		barrel.castShadow = true;
+		const grip = new THREE.Mesh(
+			new THREE.BoxGeometry(0.042, 0.075, 0.12),
+			gripMat,
+		);
+		grip.position.set(0, -0.48, -0.035);
+		const flash = new THREE.Mesh(
+			new THREE.SphereGeometry(0.11, 8, 8),
+			new THREE.MeshBasicMaterial({color: 0xfef08a}),
+		);
+		flash.position.set(0, -0.58 - barrelLen * 0.65, 0.045);
+		flash.visible = false;
+		rig.rightArm.add(barrel);
+		rig.rightArm.add(grip);
+		rig.rightArm.add(flash);
+		rig.muzzleFlash = flash;
+	}
 
-  if (!rig.threatRing) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.9, 1.25, 28).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xef4444,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-      }),
-    );
-    ring.position.y = 0.06;
-    rig.root.add(ring);
-    rig.threatRing = ring;
-  }
-  rig.threatRing.visible = true;
+	if (!rig.threatRing) {
+		const ring = new THREE.Mesh(
+			new THREE.RingGeometry(0.9, 1.25, 28).rotateX(-Math.PI / 2),
+			new THREE.MeshBasicMaterial({
+				color: 0xef4444,
+				transparent: true,
+				opacity: 0.85,
+				side: THREE.DoubleSide,
+			}),
+		);
+		ring.position.y = 0.06;
+		rig.root.add(ring);
+		rig.threatRing = ring;
+	}
+	rig.threatRing.visible = true;
 }
 
 export interface SpawnCrimeParams {
-  forcePursuit: boolean;
-  crimes: ActiveCrime[];
-  crimeCounter: number;
-  units: PoliceUnit[];
-  officersById: Map<string, OfficerActor>;
-  assailants: AssailantActor[];
-  civilianCars?: CivilianVehicle[];
-  pedestrians?: PedestrianActor[];
-  hierarchy: SceneWorldHierarchy;
-  roadGraph: TownRoadGraph;
-  staticBvh: StaticObstacleBVH;
-  config: EngineConfigAsset;
-  assets: LoadedJsonAssets;
-  textures: TextureRegistry;
-  drivingMode: DrivingMode;
-  audio: JsonAudioSynth | null;
-  rng: () => number;
-  map?: CustomMapAsset;
-  onAssetIssue?: (issue: AssetIssue) => void;
+	forcePursuit: boolean;
+	crimes: ActiveCrime[];
+	crimeCounter: number;
+	units: PoliceUnit[];
+	officersById: Map<string, OfficerActor>;
+	assailants: AssailantActor[];
+	civilianCars?: CivilianVehicle[];
+	pedestrians?: PedestrianActor[];
+	hierarchy: SceneWorldHierarchy;
+	roadGraph: TownRoadGraph;
+	staticBvh: StaticObstacleBVH;
+	config: EngineConfigAsset;
+	assets: LoadedJsonAssets;
+	textures: TextureRegistry;
+	drivingMode: DrivingMode;
+	audio: JsonAudioSynth | null;
+	rng: () => number;
+	map?: CustomMapAsset;
+	onAssetIssue?: (issue: AssetIssue) => void;
 }
 
 export function spawnCrime(params: SpawnCrimeParams): ActiveCrime | null {
-  const {
-    forcePursuit,
-    crimes,
-    crimeCounter,
-    units,
-    officersById,
-    assailants,
-    civilianCars,
-    pedestrians,
-    hierarchy,
-    roadGraph,
-    staticBvh,
-    config,
-    assets,
-    textures,
-    drivingMode,
-    audio,
-    rng,
-    map,
-    onAssetIssue,
-  } = params;
+	const {
+		forcePursuit,
+		crimes,
+		crimeCounter,
+		units,
+		officersById,
+		assailants,
+		civilianCars,
+		pedestrians,
+		hierarchy,
+		roadGraph,
+		staticBvh,
+		config,
+		assets,
+		textures,
+		drivingMode,
+		audio,
+		rng,
+		map,
+		onAssetIssue,
+	} = params;
 
-  const surface = map ?? config.world;
-  if (crimes.length >= config.simulation.maxActiveCrimes) return null;
+	const surface = map ?? config.world;
+	if (crimes.length >= config.simulation.maxActiveCrimes) return null;
 
-  const isPursuit = forcePursuit || rng() < config.simulation.pursuitTriggerChance;
+	const isPursuit = forcePursuit || rng() < config.simulation.pursuitTriggerChance;
 
-  // 1) For pursuits, convert an existing active civilian vehicle whenever available
-  if (isPursuit && civilianCars && civilianCars.length > 0) {
-    const stationClear = civilianCars.filter((c) => !c.immobilized && c.pos.x > -40);
-    const pool = stationClear.length > 0 ? stationClear : civilianCars.filter((c) => !c.immobilized);
-    if (pool.length > 0) {
-      const picked = pool[Math.floor(rng() * pool.length)];
-      return promoteCivilianToPursuit({
-        civilian: picked,
-        civilianCars,
-        crimeCounter,
-        crimes,
-        units,
-        officersById,
-        assailants,
-        hierarchy,
-        roadGraph,
-        staticBvh,
-        config,
-        assets,
-        textures,
-        drivingMode,
-        audio,
-        rng,
-        reason: 'Civilian suspect fled in vehicle',
-        map,
-        onAssetIssue,
-        initiallySpotted: false,
-      });
-    }
-  }
+	// 1) For pursuits, convert an existing active civilian vehicle whenever available
+	if (isPursuit && civilianCars && civilianCars.length > 0) {
+		const stationClear = civilianCars.filter((c) => !c.immobilized && c.pos.x > -40);
+		const pool = stationClear.length > 0 ? stationClear : civilianCars.filter((c) => !c.immobilized);
+		if (pool.length > 0) {
+			const picked = pool[Math.floor(rng() * pool.length)];
+			return promoteCivilianToPursuit({
+				civilian: picked,
+				civilianCars,
+				crimeCounter,
+				crimes,
+				units,
+				officersById,
+				assailants,
+				hierarchy,
+				roadGraph,
+				staticBvh,
+				config,
+				assets,
+				textures,
+				drivingMode,
+				audio,
+				rng,
+				reason: "Civilian suspect fled in vehicle",
+				map,
+				onAssetIssue,
+				initiallySpotted: false,
+			});
+		}
+	}
 
-  const footTypes = [
-    CrimeType.ArmedRobbery,
-    CrimeType.ShotsFired,
-    CrimeType.StorefrontHeist,
-    CrimeType.StreetAssault,
-  ];
-  const type = isPursuit
-    ? CrimeType.VehiclePursuit
-    : footTypes[crimeCounter % footTypes.length];
-  const id = `crime-${crimeCounter}`;
+	const footTypes = [
+		CrimeType.ArmedRobbery,
+		CrimeType.ShotsFired,
+		CrimeType.StorefrontHeist,
+		CrimeType.StreetAssault,
+	];
+	const type = isPursuit
+		? CrimeType.VehiclePursuit
+		: footTypes[crimeCounter % footTypes.length];
+	const id = `crime-${crimeCounter}`;
 
-  const suspectWeaponKind: WeaponKind =
-    !isPursuit &&
-    (type === CrimeType.ArmedRobbery || rng() < config.simulation.suspectRifleChance)
-      ? 'rifle'
-      : 'pistol';
-  const suspectArmor = suspectWeaponKind === 'rifle' ? 40 : 15;
-  const magSize = config.weapons[suspectWeaponKind].magSize;
+	const suspectWeaponKind: WeaponKind =
+		!isPursuit &&
+		(type === CrimeType.ArmedRobbery || rng() < config.simulation.suspectRifleChance)
+			? "rifle"
+			: "pistol";
+	const suspectArmor = suspectWeaponKind === "rifle" ? 40 : 15;
+	const magSize = config.weapons[suspectWeaponKind].magSize;
 
-  // 2) For foot crimes, convert an existing living pedestrian into the suspect whenever available
-  let convertedPed: PedestrianActor | null = null;
-  if (!isPursuit && pedestrians && pedestrians.length > 0) {
-    const candidates = pedestrians.filter(
-      (p) => !p.dead && !p.ragdoll.active && p.pos.x > -42,
-    );
-    const pool =
-      candidates.length > 0
-        ? candidates
-        : pedestrians.filter((p) => !p.dead && !p.ragdoll.active);
-    if (pool.length > 0) {
-      const chosen = pool[Math.floor(rng() * pool.length)];
-      const idx = pedestrians.indexOf(chosen);
-      if (idx >= 0) {
-        pedestrians.splice(idx, 1);
-        convertedPed = chosen;
-      }
-    }
-  }
+	// 2) For foot crimes, convert an existing living pedestrian into the suspect whenever available
+	let convertedPed: PedestrianActor | null = null;
+	if (!isPursuit && pedestrians && pedestrians.length > 0) {
+		const candidates = pedestrians.filter(
+			(p) => !p.dead && !p.ragdoll.active && p.pos.x > -42,
+		);
+		const pool =
+			candidates.length > 0
+				? candidates
+				: pedestrians.filter((p) => !p.dead && !p.ragdoll.active);
+		if (pool.length > 0) {
+			const chosen = pool[Math.floor(rng() * pool.length)];
+			const idx = pedestrians.indexOf(chosen);
+			if (idx >= 0) {
+				pedestrians.splice(idx, 1);
+				convertedPed = chosen;
+			}
+		}
+	}
 
-  let spot = roadGraph.generateRandomCrimeSpot(rng);
-  let pos = new THREE.Vector3(spot.x, 0, spot.z);
-  let suspectRig: HumanoidRig;
+	let spot = roadGraph.generateRandomCrimeSpot(rng);
+	let pos = new THREE.Vector3(spot.x, 0, spot.z);
+	let suspectRig: HumanoidRig;
 
-  if (convertedPed) {
-    pos = convertedPed.pos.clone();
-    staticBvh.resolveCircle(pos, 0.52);
-    pos.y = getSurfaceHeight(pos.x, pos.z, surface);
-    suspectRig = convertedPed.rig;
-    attachWeaponAndRingToConvertedPed(suspectRig, suspectWeaponKind);
-    suspectRig.root.position.copy(pos);
-    suspectRig.root.visible = true;
+	if (convertedPed) {
+		pos = convertedPed.pos.clone();
+		staticBvh.resolveCircle(pos, 0.52);
+		pos.y = getSurfaceHeight(pos.x, pos.z, surface);
+		suspectRig = convertedPed.rig;
+		attachWeaponAndRingToConvertedPed(suspectRig, suspectWeaponKind);
+		suspectRig.root.position.copy(pos);
+		suspectRig.root.visible = true;
 
-    const entry = roadGraph.findNearestRoadEntryPoint(pos.x, pos.z, staticBvh);
-    const segNodes = entry.nearestNode.neighbors;
-    const neighborId = segNodes[0] ?? entry.nearestNode.id;
-    const neighborNode = roadGraph.getNodeById(neighborId);
-    const pullYaw = neighborNode
-      ? Math.atan2(
-          neighborNode.x - entry.nearestNode.x,
-          neighborNode.z - entry.nearestNode.z,
-        )
-      : 0;
-    const districts = map?.districts?.length ? map.districts : config.world.districts;
-    spot = {
-      x: pos.x,
-      z: pos.z,
-      roadPullOverPos: entry.point.clone(),
-      roadPullOverYaw: pullYaw,
-      nearestNodeId: entry.nearestNode.id,
-      segmentNodeA: entry.nearestNode.id,
-      segmentNodeB: neighborId,
-      district: districts[crimeCounter % districts.length] ?? spot.district,
-    };
-  } else {
-    suspectRig = createHumanoid(
-      'suspect',
-      assets,
-      textures,
-      undefined,
-      onAssetIssue,
-    );
-    staticBvh.resolveCircle(pos, 0.52);
-    pos.y = getSurfaceHeight(pos.x, pos.z, surface);
-    suspectRig.root.position.copy(pos);
-    suspectRig.root.visible = !isPursuit;
-    hierarchy.addEntity(suspectRig.root);
-  }
+		const entry = roadGraph.findNearestRoadEntryPoint(pos.x, pos.z, staticBvh);
+		const segNodes = entry.nearestNode.neighbors;
+		const neighborId = segNodes[0] ?? entry.nearestNode.id;
+		const neighborNode = roadGraph.getNodeById(neighborId);
+		const pullYaw = neighborNode
+			? Math.atan2(
+				neighborNode.x - entry.nearestNode.x,
+				neighborNode.z - entry.nearestNode.z,
+			)
+			: 0;
+		const districts = map?.districts?.length ? map.districts : config.world.districts;
+		spot = {
+			x: pos.x,
+			z: pos.z,
+			roadPullOverPos: entry.point.clone(),
+			roadPullOverYaw: pullYaw,
+			nearestNodeId: entry.nearestNode.id,
+			segmentNodeA: entry.nearestNode.id,
+			segmentNodeB: neighborId,
+			district: districts[crimeCounter % districts.length] ?? spot.district,
+		};
+	} else {
+		suspectRig = createHumanoid(
+			"suspect",
+			assets,
+			textures,
+			undefined,
+			onAssetIssue,
+		);
+		staticBvh.resolveCircle(pos, 0.52);
+		pos.y = getSurfaceHeight(pos.x, pos.z, surface);
+		suspectRig.root.position.copy(pos);
+		suspectRig.root.visible = !isPursuit;
+		hierarchy.addEntity(suspectRig.root);
+	}
 
-  let vehicleRig: CivilianCarRig | null = null;
-  let vehicleThreatRing: THREE.Mesh | null = null;
-  const vehiclePos = new THREE.Vector3();
-  const vehicleDyn = createVehicleDynState();
-  let vehicleYaw = 0;
-  let vehicleNodeId = spot.nearestNodeId;
-  let vehicleNextNodeId = spot.nearestNodeId;
+	let vehicleRig: CivilianCarRig | null = null;
+	let vehicleThreatRing: THREE.Mesh | null = null;
+	const vehiclePos = new THREE.Vector3();
+	const vehicleDyn = createVehicleDynState();
+	let vehicleYaw = 0;
+	let vehicleNodeId = spot.nearestNodeId;
+	let vehicleNextNodeId = spot.nearestNodeId;
 
-  if (isPursuit) {
-    const startNode = roadGraph.getNodeById(spot.nearestNodeId) ?? roadGraph.nodes[0];
-    if (startNode) {
-      vehicleNextNodeId =
-        startNode.neighbors.length > 0
-          ? startNode.neighbors[Math.floor(rng() * startNode.neighbors.length)]
-          : startNode.id;
-      const nextNode = roadGraph.getNodeById(vehicleNextNodeId) ?? startNode;
-      const dx = nextNode.x - startNode.x;
-      const dz = nextNode.z - startNode.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const ux = dx / len;
-      const uz = dz / len;
-      const laneOffset = roadGraph.laneOffset;
-      const vx0 = startNode.x + ux * 16 - uz * laneOffset;
-      const vz0 = startNode.z + uz * 16 + ux * laneOffset;
-      vehiclePos.set(vx0, getSurfaceHeight(vx0, vz0, surface), vz0);
-      vehicleYaw = Math.atan2(ux, uz);
-      vehicleDyn.vx = ux * 11;
-      vehicleDyn.vz = uz * 11;
-      vehicleNodeId = startNode.id;
-    }
+	if (isPursuit) {
+		const startNode = roadGraph.getNodeById(spot.nearestNodeId) ?? roadGraph.nodes[0];
+		if (startNode) {
+			vehicleNextNodeId =
+				startNode.neighbors.length > 0
+					? startNode.neighbors[Math.floor(rng() * startNode.neighbors.length)]
+					: startNode.id;
+			const nextNode = roadGraph.getNodeById(vehicleNextNodeId) ?? startNode;
+			const dx = nextNode.x - startNode.x;
+			const dz = nextNode.z - startNode.z;
+			const len = Math.hypot(dx, dz) || 1;
+			const ux = dx / len;
+			const uz = dz / len;
+			const laneOffset = roadGraph.laneOffset;
+			const vx0 = startNode.x + ux * 16 - uz * laneOffset;
+			const vz0 = startNode.z + uz * 16 + ux * laneOffset;
+			vehiclePos.set(vx0, getSurfaceHeight(vx0, vz0, surface), vz0);
+			vehicleYaw = Math.atan2(ux, uz);
+			vehicleDyn.vx = ux * 11;
+			vehicleDyn.vz = uz * 11;
+			vehicleNodeId = startNode.id;
+		}
 
-    const variants: ('sedan' | 'hatch')[] = ['sedan', 'hatch'];
-    const paletteHexes = config.world.getawayColors.map((c) =>
-      parseInt(c.replace('#', ''), 16),
-    );
-    const colorHex = paletteHexes[crimeCounter % paletteHexes.length] ?? 0x991b1b;
-    vehicleRig = createCivilianCar(
-      variants[crimeCounter % variants.length],
-      colorHex,
-      assets,
-      textures,
-      onAssetIssue,
-    );
-    vehicleRig.root.position.copy(vehiclePos);
-    vehicleRig.root.rotation.y = vehicleYaw;
+		const variants: ("sedan" | "hatch")[] = ["sedan", "hatch"];
+		const paletteHexes = config.world.getawayColors.map((c) =>
+			parseInt(c.replace("#", ""), 16),
+		);
+		const colorHex = paletteHexes[crimeCounter % paletteHexes.length] ?? 0x991b1b;
+		vehicleRig = createCivilianCar(
+			variants[crimeCounter % variants.length],
+			colorHex,
+			assets,
+			textures,
+			onAssetIssue,
+		);
+		vehicleRig.root.position.copy(vehiclePos);
+		vehicleRig.root.rotation.y = vehicleYaw;
 
-    vehicleThreatRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.75, 2.25, 32).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xef4444,
-        transparent: true,
-        opacity: 0.78,
-        side: THREE.DoubleSide,
-      }),
-    );
-    vehicleThreatRing.position.y = 0.06;
-    vehicleRig.root.add(vehicleThreatRing);
-    hierarchy.addEntity(vehicleRig.root);
-  }
+		vehicleThreatRing = new THREE.Mesh(
+			new THREE.RingGeometry(1.75, 2.25, 32).rotateX(-Math.PI / 2),
+			new THREE.MeshBasicMaterial({
+				color: 0xef4444,
+				transparent: true,
+				opacity: 0.78,
+				side: THREE.DoubleSide,
+			}),
+		);
+		vehicleThreatRing.position.y = 0.06;
+		vehicleRig.root.add(vehicleThreatRing);
+		hierarchy.addEntity(vehicleRig.root);
+	}
 
-  const assailantId = `assailant-${assailantIdSeq++}`;
-  const assailant: AssailantActor = {
-    id: assailantId,
-    crimeId: id,
-    rig: suspectRig,
-    pos: isPursuit ? vehiclePos.clone() : pos.clone(),
-    yaw: convertedPed ? convertedPed.yaw : rng() * Math.PI * 2,
-    hp: 100,
-    maxHp: 100,
-    armor: suspectArmor,
-    maxArmor: suspectArmor,
-    weaponKind: suspectWeaponKind,
-    alive: true,
-    inVehicle: isPursuit,
-    ammo: magSize,
-    reloadTimer: 0,
-    recoilKick: 0,
-    strafeDir: rng() < 0.5 ? 1 : -1,
-    moveTimer: 1.5,
-    walkPhase: 0,
-    ragdoll: createRagdollState(),
-    lastHitDir: new THREE.Vector3(0, 0, 1),
-    fireCooldown: 1.1,
-    muzzleTimer: 0,
-    roamTarget: null,
-    roamTimer: 0,
-  };
-  assailants.push(assailant);
+	const assailantId = `assailant-${assailantIdSeq++}`;
+	const assailant: AssailantActor = {
+		id: assailantId,
+		crimeId: id,
+		rig: suspectRig,
+		pos: isPursuit ? vehiclePos.clone() : pos.clone(),
+		yaw: convertedPed ? convertedPed.yaw : rng() * Math.PI * 2,
+		hp: 100,
+		maxHp: 100,
+		armor: suspectArmor,
+		maxArmor: suspectArmor,
+		weaponKind: suspectWeaponKind,
+		alive: true,
+		inVehicle: isPursuit,
+		ammo: magSize,
+		reloadTimer: 0,
+		recoilKick: 0,
+		strafeDir: rng() < 0.5 ? 1 : -1,
+		moveTimer: 1.5,
+		walkPhase: 0,
+		ragdoll: createRagdollState(),
+		lastHitDir: new THREE.Vector3(0, 0, 1),
+		fireCooldown: 1.1,
+		muzzleTimer: 0,
+		roamTarget: null,
+		roamTimer: 0,
+	};
+	assailants.push(assailant);
 
-  const baseUrgency = computeInitialUrgency(type, suspectWeaponKind, rng);
-  const initialSpot = isPursuit ? vehiclePos.clone() : pos.clone();
+	const baseUrgency = computeInitialUrgency(type, suspectWeaponKind, rng);
+	const initialSpot = isPursuit ? vehiclePos.clone() : pos.clone();
 
-  const crime: ActiveCrime = {
-    id,
-    caseNumber: 100 + crimeCounter,
-    type,
-    district: spot.district,
-    incidentStatus: isPursuit ? 'pursuit' : 'reported',
-    baseUrgency,
-    urgency: baseUrgency,
-    urgencyLevel: computeUrgencyLevel(baseUrgency),
-    pos: initialSpot.clone(),
-    roadPullOverPos: isPursuit ? vehiclePos.clone() : spot.roadPullOverPos.clone(),
-    roadPullOverYaw: spot.roadPullOverYaw,
-    nearestNodeId: spot.nearestNodeId,
-    segmentNodeA: spot.segmentNodeA,
-    segmentNodeB: spot.segmentNodeB,
-    assailantRefs: [assailantId],
-    primaryAssailantId: assailantId,
-    assignedOfficerRefs: [],
-    inVehiclePursuit: isPursuit,
-    vehicleRig,
-    vehicleThreatRing,
-    vehiclePos,
-    vehicleYaw,
-    vehicleSpeed: isPursuit ? 11 : 0,
-    vehicleDyn,
-    vehicleMaxSpeed: 18.2 + rng() * 2.4,
-    vehicleHp: 100,
-    vehicleNodeId,
-    vehicleNextNodeId,
-    vehicleTurnApex: null,
-    vehiclePinnedTimer: 0,
-    vehicleStuckTimer: 0,
-    vehicleImpatience: 0,
-    vehicleReverseTimer: 0,
-    vehicleReverseSteerDir: 1,
-    vehicleImmobilized: false,
-    vehicleImmobilizeTilt: 0,
-    vehicleTireBlowoutTimer: 0,
-    vehicleSmokeTimer: 0,
-    vehicleSmokeAccum: 0,
-    assignedUnitId: null,
-    assignedUnitIds: [],
-    backupDispatched: false,
-    heavyDeployed: false,
-    nailMatAttempts: 0,
-    cleanupTimer: 4.5,
-    elapsedSec: 0,
-    engagedSec: 0,
-    reportedPos: initialSpot.clone(),
-    lastKnownPos: initialSpot.clone(),
-    lastKnownVel: new THREE.Vector3(),
-    predictedPos: initialSpot.clone(),
-    lastSeenSimTime: -1,
-    everSpotted: false,
-    hasLineOfSight: false,
-    sightLostSec: 0,
-    convertedFromPedId: convertedPed?.id,
-  };
+	const crime: ActiveCrime = {
+		id,
+		caseNumber: 100 + crimeCounter,
+		type,
+		district: spot.district,
+		incidentStatus: isPursuit ? "pursuit" : "reported",
+		baseUrgency,
+		urgency: baseUrgency,
+		urgencyLevel: computeUrgencyLevel(baseUrgency),
+		pos: initialSpot.clone(),
+		roadPullOverPos: isPursuit ? vehiclePos.clone() : spot.roadPullOverPos.clone(),
+		roadPullOverYaw: spot.roadPullOverYaw,
+		nearestNodeId: spot.nearestNodeId,
+		segmentNodeA: spot.segmentNodeA,
+		segmentNodeB: spot.segmentNodeB,
+		assailantRefs: [assailantId],
+		primaryAssailantId: assailantId,
+		assignedOfficerRefs: [],
+		inVehiclePursuit: isPursuit,
+		vehicleRig,
+		vehicleThreatRing,
+		vehiclePos,
+		vehicleYaw,
+		vehicleSpeed: isPursuit ? 11 : 0,
+		vehicleDyn,
+		vehicleMaxSpeed: 18.2 + rng() * 2.4,
+		vehicleHp: 100,
+		vehicleNodeId,
+		vehicleNextNodeId,
+		vehicleTurnApex: null,
+		vehiclePinnedTimer: 0,
+		vehicleStuckTimer: 0,
+		vehicleImpatience: 0,
+		vehicleReverseTimer: 0,
+		vehicleReverseSteerDir: 1,
+		vehicleImmobilized: false,
+		vehicleImmobilizeTilt: 0,
+		vehicleTireBlowoutTimer: 0,
+		vehicleSmokeTimer: 0,
+		vehicleSmokeAccum: 0,
+		assignedUnitId: null,
+		assignedUnitIds: [],
+		backupDispatched: false,
+		heavyDeployed: false,
+		nailMatAttempts: 0,
+		cleanupTimer: 4.5,
+		elapsedSec: 0,
+		engagedSec: 0,
+		reportedPos: initialSpot.clone(),
+		lastKnownPos: initialSpot.clone(),
+		lastKnownVel: new THREE.Vector3(),
+		predictedPos: initialSpot.clone(),
+		lastSeenSimTime: -1,
+		everSpotted: false,
+		hasLineOfSight: false,
+		sightLostSec: 0,
+		convertedFromPedId: convertedPed?.id,
+	};
 
-  crimes.push(crime);
-  simEventLog.info(
-    'dispatch',
-    `New Case #${crime.caseNumber}: ${crime.type}`,
-    `${crime.district} • Urgency ${crime.urgency}${
-      convertedPed ? ` • Suspect ${convertedPed.id}` : ''
-    }${isPursuit ? ' (Vehicle Pursuit)' : ''}`,
-  );
-  dispatchNearestUnit(
-    crime,
-    units,
-    officersById,
-    roadGraph,
-    config,
-    drivingMode,
-    audio,
-    false,
-    false,
-    undefined,
-    staticBvh,
-    map,
-  );
-  return crime;
+	crimes.push(crime);
+	simEventLog.info(
+		"dispatch",
+		`New Case #${crime.caseNumber}: ${crime.type}`,
+		`${crime.district} • Urgency ${crime.urgency}${
+			convertedPed ? ` • Suspect ${convertedPed.id}` : ""
+		}${isPursuit ? " (Vehicle Pursuit)" : ""}`,
+	);
+	dispatchNearestUnit(
+		crime,
+		units,
+		officersById,
+		roadGraph,
+		config,
+		drivingMode,
+		audio,
+		false,
+		false,
+		undefined,
+		staticBvh,
+		map,
+	);
+	return crime;
 }
 
 export interface PromoteCivilianPursuitParams {
-  civilian: CivilianVehicle;
-  civilianCars: CivilianVehicle[];
-  crimeCounter: number;
-  crimes: ActiveCrime[];
-  units: PoliceUnit[];
-  officersById: Map<string, OfficerActor>;
-  assailants: AssailantActor[];
-  hierarchy: SceneWorldHierarchy;
-  roadGraph: TownRoadGraph;
-  staticBvh: StaticObstacleBVH;
-  config: EngineConfigAsset;
-  assets: LoadedJsonAssets;
-  textures: TextureRegistry;
-  drivingMode: DrivingMode;
-  audio: JsonAudioSynth | null;
-  rng: () => number;
-  reason: string;
-  map?: CustomMapAsset;
-  onAssetIssue?: (issue: AssetIssue) => void;
-  initiallySpotted?: boolean;
+	civilian: CivilianVehicle;
+	civilianCars: CivilianVehicle[];
+	crimeCounter: number;
+	crimes: ActiveCrime[];
+	units: PoliceUnit[];
+	officersById: Map<string, OfficerActor>;
+	assailants: AssailantActor[];
+	hierarchy: SceneWorldHierarchy;
+	roadGraph: TownRoadGraph;
+	staticBvh: StaticObstacleBVH;
+	config: EngineConfigAsset;
+	assets: LoadedJsonAssets;
+	textures: TextureRegistry;
+	drivingMode: DrivingMode;
+	audio: JsonAudioSynth | null;
+	rng: () => number;
+	reason: string;
+	map?: CustomMapAsset;
+	onAssetIssue?: (issue: AssetIssue) => void;
+	initiallySpotted?: boolean;
 }
 
 export function promoteCivilianToPursuit(
-  params: PromoteCivilianPursuitParams,
+	params: PromoteCivilianPursuitParams,
 ): ActiveCrime | null {
-  const {
-    civilian,
-    civilianCars,
-    crimeCounter,
-    crimes,
-    units,
-    officersById,
-    assailants,
-    hierarchy,
-    roadGraph,
-    staticBvh,
-    config,
-    assets,
-    textures,
-    drivingMode,
-    audio,
-    rng,
-    reason,
-    map,
-    onAssetIssue,
-    initiallySpotted = true,
-  } = params;
+	const {
+		civilian,
+		civilianCars,
+		crimeCounter,
+		crimes,
+		units,
+		officersById,
+		assailants,
+		hierarchy,
+		roadGraph,
+		staticBvh,
+		config,
+		assets,
+		textures,
+		drivingMode,
+		audio,
+		rng,
+		reason,
+		map,
+		onAssetIssue,
+		initiallySpotted = true,
+	} = params;
 
-  if (civilian.immobilized) return null;
-  const civIdx = civilianCars.indexOf(civilian);
-  if (civIdx < 0) return null;
-  if (crimes.length >= config.simulation.maxActiveCrimes + 2) return null;
+	if (civilian.immobilized) return null;
+	const civIdx = civilianCars.indexOf(civilian);
+	if (civIdx < 0) return null;
+	if (crimes.length >= config.simulation.maxActiveCrimes + 2) return null;
 
-  civilianCars.splice(civIdx, 1);
+	civilianCars.splice(civIdx, 1);
 
-  const id = `crime-${crimeCounter}`;
-  const nearestNode = roadGraph.findNearestNode(civilian.pos.x, civilian.pos.z);
-  const districts = map?.districts?.length ? map.districts : config.world.districts;
-  const district = districts[crimeCounter % districts.length] ?? 'Downtown';
+	const id = `crime-${crimeCounter}`;
+	const nearestNode = roadGraph.findNearestNode(civilian.pos.x, civilian.pos.z);
+	const districts = map?.districts?.length ? map.districts : config.world.districts;
+	const district = districts[crimeCounter % districts.length] ?? "Downtown";
 
-  const suspectRig = createHumanoid(
-    'suspect',
-    assets,
-    textures,
-    undefined,
-    onAssetIssue,
-  );
-  suspectRig.root.position.copy(civilian.pos);
-  suspectRig.root.visible = false;
-  hierarchy.addEntity(suspectRig.root);
+	const suspectRig = createHumanoid(
+		"suspect",
+		assets,
+		textures,
+		undefined,
+		onAssetIssue,
+	);
+	suspectRig.root.position.copy(civilian.pos);
+	suspectRig.root.visible = false;
+	hierarchy.addEntity(suspectRig.root);
 
-  const vehicleThreatRing = new THREE.Mesh(
-    new THREE.RingGeometry(1.75, 2.25, 32).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-    }),
-  );
-  vehicleThreatRing.position.y = 0.06;
-  civilian.rig.root.add(vehicleThreatRing);
+	const vehicleThreatRing = new THREE.Mesh(
+		new THREE.RingGeometry(1.75, 2.25, 32).rotateX(-Math.PI / 2),
+		new THREE.MeshBasicMaterial({
+			color: 0xef4444,
+			transparent: true,
+			opacity: 0.78,
+			side: THREE.DoubleSide,
+		}),
+	);
+	vehicleThreatRing.position.y = 0.06;
+	civilian.rig.root.add(vehicleThreatRing);
 
-  const magSize = config.weapons.pistol.magSize;
-  const assailantId = `assailant-${assailantIdSeq++}`;
-  const assailant: AssailantActor = {
-    id: assailantId,
-    crimeId: id,
-    rig: suspectRig,
-    pos: civilian.pos.clone(),
-    yaw: civilian.yaw,
-    hp: 100,
-    maxHp: 100,
-    armor: 15,
-    maxArmor: 15,
-    weaponKind: 'pistol',
-    alive: true,
-    inVehicle: true,
-    ammo: magSize,
-    reloadTimer: 0,
-    recoilKick: 0,
-    strafeDir: rng() < 0.5 ? 1 : -1,
-    moveTimer: 1.5,
-    walkPhase: 0,
-    ragdoll: createRagdollState(),
-    lastHitDir: new THREE.Vector3(0, 0, 1),
-    fireCooldown: 1.1,
-    muzzleTimer: 0,
-    roamTarget: null,
-    roamTimer: 0,
-  };
-  assailants.push(assailant);
+	const magSize = config.weapons.pistol.magSize;
+	const assailantId = `assailant-${assailantIdSeq++}`;
+	const assailant: AssailantActor = {
+		id: assailantId,
+		crimeId: id,
+		rig: suspectRig,
+		pos: civilian.pos.clone(),
+		yaw: civilian.yaw,
+		hp: 100,
+		maxHp: 100,
+		armor: 15,
+		maxArmor: 15,
+		weaponKind: "pistol",
+		alive: true,
+		inVehicle: true,
+		ammo: magSize,
+		reloadTimer: 0,
+		recoilKick: 0,
+		strafeDir: rng() < 0.5 ? 1 : -1,
+		moveTimer: 1.5,
+		walkPhase: 0,
+		ragdoll: createRagdollState(),
+		lastHitDir: new THREE.Vector3(0, 0, 1),
+		fireCooldown: 1.1,
+		muzzleTimer: 0,
+		roamTarget: null,
+		roamTimer: 0,
+	};
+	assailants.push(assailant);
 
-  const initVel = initiallySpotted
-    ? new THREE.Vector3(
-        Math.sin(civilian.yaw) * Math.max(8, Math.abs(civilian.speed)),
-        0,
-        Math.cos(civilian.yaw) * Math.max(8, Math.abs(civilian.speed)),
-      )
-    : new THREE.Vector3();
+	const initVel = initiallySpotted
+		? new THREE.Vector3(
+			Math.sin(civilian.yaw) * Math.max(8, Math.abs(civilian.speed)),
+			0,
+			Math.cos(civilian.yaw) * Math.max(8, Math.abs(civilian.speed)),
+		)
+		: new THREE.Vector3();
 
-  const crime: ActiveCrime = {
-    id,
-    caseNumber: 100 + crimeCounter,
-    type: CrimeType.VehiclePursuit,
-    district,
-    incidentStatus: 'pursuit',
-    baseUrgency: 74,
-    urgency: 74,
-    urgencyLevel: computeUrgencyLevel(74),
-    pos: civilian.pos.clone(),
-    roadPullOverPos: civilian.pos.clone(),
-    roadPullOverYaw: civilian.yaw,
-    nearestNodeId: nearestNode.id,
-    segmentNodeA: civilian.currentNodeId,
-    segmentNodeB: civilian.nextNodeId,
-    assailantRefs: [assailantId],
-    primaryAssailantId: assailantId,
-    assignedOfficerRefs: [],
-    inVehiclePursuit: true,
-    vehicleRig: civilian.rig,
-    vehicleThreatRing,
-    vehiclePos: civilian.pos.clone(),
-    vehicleYaw: civilian.yaw,
-    vehicleSpeed: Math.max(8, Math.abs(civilian.speed)),
-    vehicleDyn: civilian.dyn,
-    vehicleMaxSpeed: 18.8 + rng() * 2.2,
-    vehicleHp: 90,
-    vehicleNodeId: civilian.currentNodeId,
-    vehicleNextNodeId: civilian.nextNodeId,
-    vehicleTurnApex: null,
-    vehiclePinnedTimer: 0,
-    vehicleStuckTimer: 0,
-    vehicleImpatience: 0,
-    vehicleReverseTimer: 0,
-    vehicleReverseSteerDir: 1,
-    vehicleImmobilized: false,
-    vehicleImmobilizeTilt: 0,
-    vehicleTireBlowoutTimer: 0,
-    vehicleSmokeTimer: 0,
-    vehicleSmokeAccum: 0,
-    assignedUnitId: null,
-    assignedUnitIds: [],
-    backupDispatched: false,
-    heavyDeployed: false,
-    nailMatAttempts: 0,
-    cleanupTimer: 4.5,
-    elapsedSec: 0,
-    engagedSec: 0,
-    reportedPos: civilian.pos.clone(),
-    lastKnownPos: civilian.pos.clone(),
-    lastKnownVel: initVel,
-    predictedPos: civilian.pos.clone(),
-    lastSeenSimTime: initiallySpotted ? 0 : -1,
-    everSpotted: initiallySpotted,
-    hasLineOfSight: initiallySpotted,
-    sightLostSec: 0,
-    convertedFromCivId: civilian.id,
-  };
+	const crime: ActiveCrime = {
+		id,
+		caseNumber: 100 + crimeCounter,
+		type: CrimeType.VehiclePursuit,
+		district,
+		incidentStatus: "pursuit",
+		baseUrgency: 74,
+		urgency: 74,
+		urgencyLevel: computeUrgencyLevel(74),
+		pos: civilian.pos.clone(),
+		roadPullOverPos: civilian.pos.clone(),
+		roadPullOverYaw: civilian.yaw,
+		nearestNodeId: nearestNode.id,
+		segmentNodeA: civilian.currentNodeId,
+		segmentNodeB: civilian.nextNodeId,
+		assailantRefs: [assailantId],
+		primaryAssailantId: assailantId,
+		assignedOfficerRefs: [],
+		inVehiclePursuit: true,
+		vehicleRig: civilian.rig,
+		vehicleThreatRing,
+		vehiclePos: civilian.pos.clone(),
+		vehicleYaw: civilian.yaw,
+		vehicleSpeed: Math.max(8, Math.abs(civilian.speed)),
+		vehicleDyn: civilian.dyn,
+		vehicleMaxSpeed: 18.8 + rng() * 2.2,
+		vehicleHp: 90,
+		vehicleNodeId: civilian.currentNodeId,
+		vehicleNextNodeId: civilian.nextNodeId,
+		vehicleTurnApex: null,
+		vehiclePinnedTimer: 0,
+		vehicleStuckTimer: 0,
+		vehicleImpatience: 0,
+		vehicleReverseTimer: 0,
+		vehicleReverseSteerDir: 1,
+		vehicleImmobilized: false,
+		vehicleImmobilizeTilt: 0,
+		vehicleTireBlowoutTimer: 0,
+		vehicleSmokeTimer: 0,
+		vehicleSmokeAccum: 0,
+		assignedUnitId: null,
+		assignedUnitIds: [],
+		backupDispatched: false,
+		heavyDeployed: false,
+		nailMatAttempts: 0,
+		cleanupTimer: 4.5,
+		elapsedSec: 0,
+		engagedSec: 0,
+		reportedPos: civilian.pos.clone(),
+		lastKnownPos: civilian.pos.clone(),
+		lastKnownVel: initVel,
+		predictedPos: civilian.pos.clone(),
+		lastSeenSimTime: initiallySpotted ? 0 : -1,
+		everSpotted: initiallySpotted,
+		hasLineOfSight: initiallySpotted,
+		sightLostSec: 0,
+		convertedFromCivId: civilian.id,
+	};
 
-  crimes.push(crime);
-  simEventLog.warn(
-    'dispatch',
-    `Case #${crime.caseNumber}: Civilian suspect flagged (${reason})`,
-    `${crime.district} • ${civilian.id}`,
-  );
-  dispatchNearestUnit(
-    crime,
-    units,
-    officersById,
-    roadGraph,
-    config,
-    drivingMode,
-    audio,
-    false,
-    false,
-    undefined,
-    staticBvh,
-    map,
-  );
-  return crime;
+	crimes.push(crime);
+	simEventLog.warn(
+		"dispatch",
+		`Case #${crime.caseNumber}: Civilian suspect flagged (${reason})`,
+		`${crime.district} • ${civilian.id}`,
+	);
+	dispatchNearestUnit(
+		crime,
+		units,
+		officersById,
+		roadGraph,
+		config,
+		drivingMode,
+		audio,
+		false,
+		false,
+		undefined,
+		staticBvh,
+		map,
+	);
+	return crime;
 }
 
 export function bailOutGetawaySuspect(
-  crime: ActiveCrime,
-  units: PoliceUnit[],
-  officersById: Map<string, OfficerActor>,
-  assailantsById: Map<string, AssailantActor>,
-  roadGraph: TownRoadGraph,
-  staticBvh: StaticObstacleBVH,
-  config: EngineConfigAsset,
-  cowardiceLevel: number,
-  rng: () => number,
-  map?: CustomMapAsset,
+	crime: ActiveCrime,
+	units: PoliceUnit[],
+	officersById: Map<string, OfficerActor>,
+	assailantsById: Map<string, AssailantActor>,
+	roadGraph: TownRoadGraph,
+	staticBvh: StaticObstacleBVH,
+	config: EngineConfigAsset,
+	cowardiceLevel: number,
+	rng: () => number,
+	map?: CustomMapAsset,
 ): void {
-  if (!crime.inVehiclePursuit) return;
-  const surface = map ?? config.world;
-  crime.inVehiclePursuit = false;
-  crime.vehicleSpeed = 0;
-  crime.vehicleDyn.vx = 0;
-  crime.vehicleDyn.vz = 0;
-  crime.vehicleSmokeTimer = 18;
-  if (crime.vehicleThreatRing) {
-    crime.vehicleThreatRing.visible = false;
-  }
+	if (!crime.inVehiclePursuit) return;
+	const surface = map ?? config.world;
+	crime.inVehiclePursuit = false;
+	crime.vehicleSpeed = 0;
+	crime.vehicleDyn.vx = 0;
+	crime.vehicleDyn.vz = 0;
+	crime.vehicleSmokeTimer = 18;
+	if (crime.vehicleThreatRing) {
+		crime.vehicleThreatRing.visible = false;
+	}
 
-  const sideX = Math.cos(crime.vehicleYaw) * 1.8;
-  const sideZ = -Math.sin(crime.vehicleYaw) * 1.8;
-  const bailPos = new THREE.Vector3(crime.vehiclePos.x + sideX, 0, crime.vehiclePos.z + sideZ);
-  staticBvh.resolveCircle(bailPos, 0.52);
-  bailPos.y = getSurfaceHeight(bailPos.x, bailPos.z, surface);
+	const sideX = Math.cos(crime.vehicleYaw) * 1.8;
+	const sideZ = -Math.sin(crime.vehicleYaw) * 1.8;
+	const bailPos = new THREE.Vector3(crime.vehiclePos.x + sideX, 0, crime.vehiclePos.z + sideZ);
+	staticBvh.resolveCircle(bailPos, 0.52);
+	bailPos.y = getSurfaceHeight(bailPos.x, bailPos.z, surface);
 
-  crime.assailantRefs.forEach((aid, idx) => {
-    const a = assailantsById.get(aid);
-    if (!a) return;
-    a.inVehicle = false;
-    a.pos.copy(bailPos);
-    if (idx > 0) {
-      a.pos.x += (idx % 2 === 1 ? 1 : -1) * 1.1;
-      staticBvh.resolveCircle(a.pos, 0.52);
-      a.pos.y = getSurfaceHeight(a.pos.x, a.pos.z, surface);
-    }
-    a.rig.root.position.copy(a.pos);
-    a.rig.root.visible = true;
-  });
+	crime.assailantRefs.forEach((aid, idx) => {
+		const a = assailantsById.get(aid);
+		if (!a) return;
+		a.inVehicle = false;
+		a.pos.copy(bailPos);
+		if (idx > 0) {
+			a.pos.x += (idx % 2 === 1 ? 1 : -1) * 1.1;
+			staticBvh.resolveCircle(a.pos, 0.52);
+			a.pos.y = getSurfaceHeight(a.pos.x, a.pos.z, surface);
+		}
+		a.rig.root.position.copy(a.pos);
+		a.rig.root.visible = true;
+	});
 
-  crime.pos.copy(bailPos);
-  crime.roadPullOverPos.copy(crime.vehiclePos);
-  crime.nearestNodeId = roadGraph.findNearestNode(crime.vehiclePos.x, crime.vehiclePos.z).id;
-  crime.segmentNodeA = crime.vehicleNodeId;
-  crime.segmentNodeB = crime.vehicleNextNodeId;
-  crime.incidentStatus = 'on_scene';
-  simEventLog.warn('combat', `Case #${crime.caseNumber} suspect bailed out on foot`, crime.district);
+	crime.pos.copy(bailPos);
+	crime.roadPullOverPos.copy(crime.vehiclePos);
+	crime.nearestNodeId = roadGraph.findNearestNode(crime.vehiclePos.x, crime.vehiclePos.z).id;
+	crime.segmentNodeA = crime.vehicleNodeId;
+	crime.segmentNodeB = crime.vehicleNextNodeId;
+	crime.incidentStatus = "on_scene";
+	simEventLog.warn("combat", `Case #${crime.caseNumber} suspect bailed out on foot`, crime.district);
 
-  for (const u of units) {
-    if (u.targetCrimeId === crime.id && u.status === UnitStatus.Pursuing) {
-      if (u.pos.distanceToSquared(crime.vehiclePos) < 22 * 22) {
-        dismountUnit(u, officersById, cowardiceLevel, staticBvh, config, rng, false, map);
-      } else {
-        u.status = UnitStatus.Responding;
-        u.repathTimer = 0;
-      }
-    }
-  }
+	for (const u of units) {
+		if (u.targetCrimeId === crime.id && u.status === UnitStatus.Pursuing) {
+			if (u.pos.distanceToSquared(crime.vehiclePos) < 22 * 22) {
+				dismountUnit(u, officersById, cowardiceLevel, staticBvh, config, rng, false, map);
+			} else {
+				u.status = UnitStatus.Responding;
+				u.repathTimer = 0;
+			}
+		}
+	}
 }
 
 export function updateGetawayVehicle(
-  crime: ActiveCrime,
-  units: PoliceUnit[],
-  officersById: Map<string, OfficerActor>,
-  assailantsById: Map<string, AssailantActor>,
-  pedestrians: PedestrianActor[],
-  allVehicles: AvoidanceVehicleProxy[],
-  nailMats: NailMatActor[],
-  roadGraph: TownRoadGraph,
-  staticBvh: StaticObstacleBVH,
-  config: EngineConfigAsset,
-  vfx: SimVfxManager,
-  weather: WeatherCondition,
-  cowardiceLevel: number,
-  simTime: number,
-  rng: () => number,
-  dt: number,
-  map?: CustomMapAsset,
+	crime: ActiveCrime,
+	units: PoliceUnit[],
+	officersById: Map<string, OfficerActor>,
+	assailantsById: Map<string, AssailantActor>,
+	pedestrians: PedestrianActor[],
+	allVehicles: AvoidanceVehicleProxy[],
+	nailMats: NailMatActor[],
+	roadGraph: TownRoadGraph,
+	staticBvh: StaticObstacleBVH,
+	config: EngineConfigAsset,
+	vfx: SimVfxManager,
+	weather: WeatherCondition,
+	cowardiceLevel: number,
+	simTime: number,
+	rng: () => number,
+	dt: number,
+	map?: CustomMapAsset,
 ): void {
-  const surface = map ?? config.world;
-  const laneOffset = roadGraph.laneOffset;
-  const primary = resolveCrimePrimaryAssailant(crime, assailantsById);
+	const surface = map ?? config.world;
+	const laneOffset = roadGraph.laneOffset;
+	const primary = resolveCrimePrimaryAssailant(crime, assailantsById);
 
-  if (crime.vehicleTireBlowoutTimer > 0 && !crime.vehicleImmobilized) {
-    crime.vehicleTireBlowoutTimer = Math.max(0, crime.vehicleTireBlowoutTimer - dt);
-    if (crime.vehicleSpeed > 3.5 && rng() < 0.65) {
-      vfx.spawnImpactSparks(
-        crime.vehiclePos.x + (rng() - 0.5) * 1.4,
-        0.2,
-        crime.vehiclePos.z + (rng() - 0.5) * 1.4,
-        2,
-        0.85,
-        0,
-        0,
-      );
-    }
-    if (crime.vehicleTireBlowoutTimer <= 0) {
-      crime.vehicleImmobilized = true;
-      crime.vehicleImmobilizeTilt = (rng() < 0.5 ? 1 : -1) * 0.16;
-      crime.vehicleSmokeTimer = Math.max(crime.vehicleSmokeTimer, 18);
-    }
-  }
+	if (crime.vehicleTireBlowoutTimer > 0 && !crime.vehicleImmobilized) {
+		crime.vehicleTireBlowoutTimer = Math.max(0, crime.vehicleTireBlowoutTimer - dt);
+		if (crime.vehicleSpeed > 3.5 && rng() < 0.65) {
+			vfx.spawnImpactSparks(
+				crime.vehiclePos.x + (rng() - 0.5) * 1.4,
+				0.2,
+				crime.vehiclePos.z + (rng() - 0.5) * 1.4,
+				2,
+				0.85,
+				0,
+				0,
+			);
+		}
+		if (crime.vehicleTireBlowoutTimer <= 0) {
+			crime.vehicleImmobilized = true;
+			crime.vehicleImmobilizeTilt = (rng() < 0.5 ? 1 : -1) * 0.16;
+			crime.vehicleSmokeTimer = Math.max(crime.vehicleSmokeTimer, 18);
+		}
+	}
 
-  if (crime.vehicleImmobilized) {
-    const yawState = { yaw: crime.vehicleYaw, speed: crime.vehicleSpeed };
-    stepVehicleDynamics(
-      crime.vehiclePos,
-      yawState,
-      crime.vehicleDyn,
-      crime.vehicleRig!.bodyGroup,
-      {
-        targetSpeed: 0,
-        desiredYaw: crime.vehicleYaw,
-        maxAccel: 0,
-        maxBrake: 12,
-        maxSteerRate: 0.4,
-        lateralGrip: 8.0,
-        mass: 1.15,
-      },
-      dt,
-    );
-    crime.vehicleYaw = yawState.yaw;
-    crime.vehicleSpeed = yawState.speed;
-    crime.vehicleRig!.bodyGroup.rotation.z = THREE.MathUtils.damp(
-      crime.vehicleRig!.bodyGroup.rotation.z,
-      crime.vehicleImmobilizeTilt,
-      6,
-      dt,
-    );
-    crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
-    crime.vehicleRig!.root.position.copy(crime.vehiclePos);
-    crime.vehicleRig!.root.rotation.y = crime.vehicleYaw;
-    bailOutGetawaySuspect(
-      crime,
-      units,
-      officersById,
-      assailantsById,
-      roadGraph,
-      staticBvh,
-      config,
-      cowardiceLevel,
-      rng,
-      map,
-    );
-    return;
-  }
+	if (crime.vehicleImmobilized) {
+		const yawState = {yaw: crime.vehicleYaw, speed: crime.vehicleSpeed};
+		stepVehicleDynamics(
+			crime.vehiclePos,
+			yawState,
+			crime.vehicleDyn,
+			crime.vehicleRig!.bodyGroup,
+			{
+				targetSpeed: 0,
+				desiredYaw: crime.vehicleYaw,
+				maxAccel: 0,
+				maxBrake: 12,
+				maxSteerRate: 0.4,
+				lateralGrip: 8.0,
+				mass: 1.15,
+			},
+			dt,
+		);
+		crime.vehicleYaw = yawState.yaw;
+		crime.vehicleSpeed = yawState.speed;
+		crime.vehicleRig!.bodyGroup.rotation.z = THREE.MathUtils.damp(
+			crime.vehicleRig!.bodyGroup.rotation.z,
+			crime.vehicleImmobilizeTilt,
+			6,
+			dt,
+		);
+		crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
+		crime.vehicleRig!.root.position.copy(crime.vehiclePos);
+		crime.vehicleRig!.root.rotation.y = crime.vehicleYaw;
+		bailOutGetawaySuspect(
+			crime,
+			units,
+			officersById,
+			assailantsById,
+			roadGraph,
+			staticBvh,
+			config,
+			cowardiceLevel,
+			rng,
+			map,
+		);
+		return;
+	}
 
-  const currNode = roadGraph.getNodeById(crime.vehicleNodeId) ?? roadGraph.nodes[0];
-  const nextNode = roadGraph.getNodeById(crime.vehicleNextNodeId) ?? currNode;
-  if (!currNode || !nextNode) return;
+	const currNode = roadGraph.getNodeById(crime.vehicleNodeId) ?? roadGraph.nodes[0];
+	const nextNode = roadGraph.getNodeById(crime.vehicleNextNodeId) ?? currNode;
+	if (!currNode || !nextNode) return;
 
-  const exitSample = roadGraph.sampleDirectedEdge(currNode, nextNode, 0.94);
-  const ux = exitSample.tx;
-  const uz = exitSample.tz;
-  const rx = -uz * laneOffset;
-  const rz = ux * laneOffset;
+	const exitSample = roadGraph.sampleDirectedEdge(currNode, nextNode, 0.94);
+	const ux = exitSample.tx;
+	const uz = exitSample.tz;
+	const rx = -uz * laneOffset;
+	const rz = ux * laneOffset;
 
-  const endTargetX = nextNode.x - ux * 7.5 + rx;
-  const endTargetZ = nextNode.z - uz * 7.5 + rz;
-  let targetX = endTargetX;
-  let targetZ = endTargetZ;
+	const endTargetX = nextNode.x - ux * 7.5 + rx;
+	const endTargetZ = nextNode.z - uz * 7.5 + rz;
+	let targetX = endTargetX;
+	let targetZ = endTargetZ;
 
-  if (crime.vehicleTurnApex) {
-    targetX = crime.vehicleTurnApex.x;
-    targetZ = crime.vehicleTurnApex.z;
-  } else {
-    const prog = roadGraph.findDirectedEdgeProgress(
-      crime.vehiclePos.x,
-      crime.vehiclePos.z,
-      currNode,
-      nextNode,
-    );
-    if (prog.isCurved && prog.t < 0.85) {
-      const ahead = roadGraph.sampleDirectedEdge(
-        currNode,
-        nextNode,
-        Math.min(0.95, prog.t + 0.25),
-      );
-      targetX = ahead.x - ahead.tz * laneOffset;
-      targetZ = ahead.z + ahead.tx * laneOffset;
-    }
-  }
+	if (crime.vehicleTurnApex) {
+		targetX = crime.vehicleTurnApex.x;
+		targetZ = crime.vehicleTurnApex.z;
+	} else {
+		const prog = roadGraph.findDirectedEdgeProgress(
+			crime.vehiclePos.x,
+			crime.vehiclePos.z,
+			currNode,
+			nextNode,
+		);
+		if (prog.isCurved && prog.t < 0.85) {
+			const ahead = roadGraph.sampleDirectedEdge(
+				currNode,
+				nextNode,
+				Math.min(0.95, prog.t + 0.25),
+			);
+			targetX = ahead.x - ahead.tz * laneOffset;
+			targetZ = ahead.z + ahead.tx * laneOffset;
+		}
+	}
 
-  const dx = targetX - crime.vehiclePos.x;
-  const dz = targetZ - crime.vehiclePos.z;
-  const dist = Math.hypot(dx, dz);
-  const endDist = crime.vehicleTurnApex
-    ? dist
-    : Math.hypot(endTargetX - crime.vehiclePos.x, endTargetZ - crime.vehiclePos.z);
-  const vehFwdX = Math.sin(crime.vehicleYaw);
-  const vehFwdZ = Math.cos(crime.vehicleYaw);
-  const passedTarget =
-    (endTargetX - crime.vehiclePos.x) * vehFwdX +
-      (endTargetZ - crime.vehiclePos.z) * vehFwdZ <
-      -1.0 && endDist < 16;
+	const dx = targetX - crime.vehiclePos.x;
+	const dz = targetZ - crime.vehiclePos.z;
+	const dist = Math.hypot(dx, dz);
+	const endDist = crime.vehicleTurnApex
+		? dist
+		: Math.hypot(endTargetX - crime.vehiclePos.x, endTargetZ - crime.vehiclePos.z);
+	const vehFwdX = Math.sin(crime.vehicleYaw);
+	const vehFwdZ = Math.cos(crime.vehicleYaw);
+	const passedTarget =
+		(endTargetX - crime.vehiclePos.x) * vehFwdX +
+		(endTargetZ - crime.vehiclePos.z) * vehFwdZ <
+		-1.0 && endDist < 16;
 
-  if (endDist < 5.5 || passedTarget) {
-    if (crime.vehicleTurnApex) {
-      crime.vehicleTurnApex = null;
-    } else {
-      const candidates = nextNode.neighbors.filter((n) => n !== crime.vehicleNodeId);
-      const pool = candidates.length > 0 ? candidates : nextNode.neighbors;
-      let pick = pool[0] ?? nextNode.id;
-      let bestScore = -Infinity;
-      const edgeBound = Math.max(80, roadGraph.townHalfSize - 2);
+	if (endDist < 5.5 || passedTarget) {
+		if (crime.vehicleTurnApex) {
+			crime.vehicleTurnApex = null;
+		} else {
+			const candidates = nextNode.neighbors.filter((n) => n !== crime.vehicleNodeId);
+			const pool = candidates.length > 0 ? candidates : nextNode.neighbors;
+			let pick = pool[0] ?? nextNode.id;
+			let bestScore = -Infinity;
+			const edgeBound = Math.max(80, roadGraph.townHalfSize - 2);
 
-      for (const candId of pool) {
-        const cand = roadGraph.getNodeById(candId);
-        if (!cand) continue;
-        let minWeightedCopDist = Infinity;
-        for (const u of units) {
-          const d = Math.hypot(cand.x - u.pos.x, cand.z - u.pos.z);
-          const weight =
-            u.status === UnitStatus.Pursuing || u.status === UnitStatus.Responding ? 0.65 : 1.0;
-          const wd = d * weight;
-          if (wd < minWeightedCopDist) minWeightedCopDist = wd;
-        }
-        const cDx = cand.x - nextNode.x;
-        const cDz = cand.z - nextNode.z;
-        const cLen = Math.hypot(cDx, cDz) || 1;
-        const momentumBonus = ((cDx / cLen) * vehFwdX + (cDz / cLen) * vehFwdZ) * 34;
-        const edgePenalty = Math.abs(cand.x) >= edgeBound || Math.abs(cand.z) >= edgeBound ? -18 : 0;
-        const score = minWeightedCopDist + momentumBonus + edgePenalty + rng() * 18;
-        if (score > bestScore) {
-          bestScore = score;
-          pick = candId;
-        }
-      }
+			for (const candId of pool) {
+				const cand = roadGraph.getNodeById(candId);
+				if (!cand) continue;
+				let minWeightedCopDist = Infinity;
+				for (const u of units) {
+					const d = Math.hypot(cand.x - u.pos.x, cand.z - u.pos.z);
+					const weight =
+						u.status === UnitStatus.Pursuing || u.status === UnitStatus.Responding ? 0.65 : 1.0;
+					const wd = d * weight;
+					if (wd < minWeightedCopDist) minWeightedCopDist = wd;
+				}
+				const cDx = cand.x - nextNode.x;
+				const cDz = cand.z - nextNode.z;
+				const cLen = Math.hypot(cDx, cDz) || 1;
+				const momentumBonus = ((cDx / cLen) * vehFwdX + (cDz / cLen) * vehFwdZ) * 34;
+				const edgePenalty = Math.abs(cand.x) >= edgeBound || Math.abs(cand.z) >= edgeBound ? -18 : 0;
+				const score = minWeightedCopDist + momentumBonus + edgePenalty + rng() * 18;
+				if (score > bestScore) {
+					bestScore = score;
+					pick = candId;
+				}
+			}
 
-      const afterNode = roadGraph.getNodeById(pick) ?? nextNode;
-      const nextEntry = roadGraph.sampleDirectedEdge(nextNode, afterNode, 0.06);
-      const nrx = -nextEntry.tz * laneOffset;
-      const nrz = nextEntry.tx * laneOffset;
+			const afterNode = roadGraph.getNodeById(pick) ?? nextNode;
+			const nextEntry = roadGraph.sampleDirectedEdge(nextNode, afterNode, 0.06);
+			const nrx = -nextEntry.tz * laneOffset;
+			const nrz = nextEntry.tx * laneOffset;
 
-      crime.vehicleTurnApex = new THREE.Vector3(
-        nextNode.x + (rx + nrx) * 0.5,
-        roadGraph.roadSurfaceY,
-        nextNode.z + (rz + nrz) * 0.5,
-      );
-      crime.vehicleNodeId = crime.vehicleNextNodeId;
-      crime.vehicleNextNodeId = pick;
-    }
-  } else {
-    const baseDesiredYaw = Math.atan2(dx, dz);
-    const yawDiff = normalizeAngle(baseDesiredYaw - crime.vehicleYaw);
-    const absYawDiff = Math.abs(yawDiff);
-    const cornerPenalty = absYawDiff > 0.85 ? 0.44 : absYawDiff > 0.38 ? 0.68 : 1.0;
-    const blowoutActive = crime.vehicleTireBlowoutTimer > 0;
-    const grip = blowoutActive ? 1.55 : weather === WeatherCondition.Rain ? 4.2 : 6.2;
-    const speedFactor = blowoutActive ? 0.38 : cornerPenalty;
+			crime.vehicleTurnApex = new THREE.Vector3(
+				nextNode.x + (rx + nrx) * 0.5,
+				roadGraph.roadSurfaceY,
+				nextNode.z + (rz + nrz) * 0.5,
+			);
+			crime.vehicleNodeId = crime.vehicleNextNodeId;
+			crime.vehicleNextNodeId = pick;
+		}
+	} else {
+		const baseDesiredYaw = Math.atan2(dx, dz);
+		const yawDiff = normalizeAngle(baseDesiredYaw - crime.vehicleYaw);
+		const absYawDiff = Math.abs(yawDiff);
+		const cornerPenalty = absYawDiff > 0.85 ? 0.44 : absYawDiff > 0.38 ? 0.68 : 1.0;
+		const blowoutActive = crime.vehicleTireBlowoutTimer > 0;
+		const grip = blowoutActive ? 1.55 : weather === WeatherCondition.Rain ? 4.2 : 6.2;
+		const speedFactor = blowoutActive ? 0.38 : cornerPenalty;
 
-    const avoid = computeAvoidanceSteerAndSpeed({
-      selfId: `getaway-${crime.id}`,
-      pos: crime.vehiclePos,
-      yaw: crime.vehicleYaw,
-      speed: crime.vehicleSpeed,
-      selfHalfW: 0.92,
-      selfHalfL: 2.24,
-      baseDesiredYaw,
-      baseSpeed: crime.vehicleMaxSpeed * speedFactor,
-      prevSteerBias: 0,
-      canOvertake: true,
-      allVehicles,
-      pedestrians,
-      staticBvh,
-      dt,
-      recklessness: 0.9,
-      impatience: crime.vehicleImpatience,
-    });
+		const avoid = computeAvoidanceSteerAndSpeed({
+			selfId: `getaway-${crime.id}`,
+			pos: crime.vehiclePos,
+			yaw: crime.vehicleYaw,
+			speed: crime.vehicleSpeed,
+			selfHalfW: 0.92,
+			selfHalfL: 2.24,
+			baseDesiredYaw,
+			baseSpeed: crime.vehicleMaxSpeed * speedFactor,
+			prevSteerBias: 0,
+			canOvertake: true,
+			allVehicles,
+			pedestrians,
+			staticBvh,
+			dt,
+			recklessness: 0.9,
+			impatience: crime.vehicleImpatience,
+		});
 
-    const revState = {
-      impatience: crime.vehicleImpatience,
-      stuckTimer: crime.vehicleStuckTimer,
-      reverseTimer: crime.vehicleReverseTimer,
-      reverseSteerDir: crime.vehicleReverseSteerDir,
-    };
-    const revStep = updateImpatienceAndReverse(revState, {
-      baseGoalSpeed: crime.vehicleMaxSpeed * speedFactor,
-      actualSpeed: crime.vehicleSpeed,
-      avoid,
-      patienceRate: 0.55,
-      reverseThresholdSec: 1.3,
-      reverseDurationSec: 1.25,
-      dt,
-    });
-    crime.vehicleImpatience = revState.impatience;
-    crime.vehicleStuckTimer = revState.stuckTimer;
-    crime.vehicleReverseTimer = revState.reverseTimer;
-    crime.vehicleReverseSteerDir = revState.reverseSteerDir;
+		const revState = {
+			impatience: crime.vehicleImpatience,
+			stuckTimer: crime.vehicleStuckTimer,
+			reverseTimer: crime.vehicleReverseTimer,
+			reverseSteerDir: crime.vehicleReverseSteerDir,
+		};
+		const revStep = updateImpatienceAndReverse(revState, {
+			baseGoalSpeed: crime.vehicleMaxSpeed * speedFactor,
+			actualSpeed: crime.vehicleSpeed,
+			avoid,
+			patienceRate: 0.55,
+			reverseThresholdSec: 1.3,
+			reverseDurationSec: 1.25,
+			dt,
+		});
+		crime.vehicleImpatience = revState.impatience;
+		crime.vehicleStuckTimer = revState.stuckTimer;
+		crime.vehicleReverseTimer = revState.reverseTimer;
+		crime.vehicleReverseSteerDir = revState.reverseSteerDir;
 
-    if (revStep.justFinishedReverse) {
-      crime.vehicleTurnApex = null;
-      const pool = nextNode.neighbors.filter((n) => n !== crime.vehicleNodeId);
-      if (pool.length > 0) {
-        crime.vehicleNodeId = crime.vehicleNextNodeId;
-        crime.vehicleNextNodeId = pool[Math.floor(rng() * pool.length)];
-      }
-    }
+		if (revStep.justFinishedReverse) {
+			crime.vehicleTurnApex = null;
+			const pool = nextNode.neighbors.filter((n) => n !== crime.vehicleNodeId);
+			if (pool.length > 0) {
+				crime.vehicleNodeId = crime.vehicleNextNodeId;
+				crime.vehicleNextNodeId = pool[Math.floor(rng() * pool.length)];
+			}
+		}
 
-    let targetYaw = avoid.desiredYaw;
-    if (
-      !revStep.isReversing &&
-      !blowoutActive &&
-      isPointNearArmedNailMat(crime.vehiclePos.x, crime.vehiclePos.z, vehFwdX, vehFwdZ, nailMats)
-    ) {
-      targetYaw += (crime.id.charCodeAt(crime.id.length - 1) % 2 === 0 ? 1 : -1) * 0.12;
-    }
+		let targetYaw = avoid.desiredYaw;
+		if (
+			!revStep.isReversing &&
+			!blowoutActive &&
+			isPointNearArmedNailMat(crime.vehiclePos.x, crime.vehiclePos.z, vehFwdX, vehFwdZ, nailMats)
+		) {
+			targetYaw += (crime.id.charCodeAt(crime.id.length - 1) % 2 === 0 ? 1 : -1) * 0.12;
+		}
 
-    const yawState = { yaw: crime.vehicleYaw, speed: crime.vehicleSpeed };
-    const signedSpeed = stepVehicleDynamics(
-      crime.vehiclePos,
-      yawState,
-      crime.vehicleDyn,
-      crime.vehicleRig!.bodyGroup,
-      {
-        targetSpeed: revStep.isReversing ? -4.8 : avoid.speedCap,
-        desiredYaw: targetYaw,
-        maxAccel: blowoutActive ? 1.5 : 11.0,
-        maxBrake: 12.0,
-        maxSteerRate: blowoutActive ? 1.35 : 2.75,
-        lateralGrip: grip,
-        mass: 1.15,
-        reverseTurnDir: revStep.isReversing ? crime.vehicleReverseSteerDir : 0,
-      },
-      dt,
-    );
-    crime.vehicleYaw = yawState.yaw;
-    crime.vehicleSpeed = signedSpeed;
-  }
+		const yawState = {yaw: crime.vehicleYaw, speed: crime.vehicleSpeed};
+		const signedSpeed = stepVehicleDynamics(
+			crime.vehiclePos,
+			yawState,
+			crime.vehicleDyn,
+			crime.vehicleRig!.bodyGroup,
+			{
+				targetSpeed: revStep.isReversing ? -4.8 : avoid.speedCap,
+				desiredYaw: targetYaw,
+				maxAccel: blowoutActive ? 1.5 : 11.0,
+				maxBrake: 12.0,
+				maxSteerRate: blowoutActive ? 1.35 : 2.75,
+				lateralGrip: grip,
+				mass: 1.15,
+				reverseTurnDir: revStep.isReversing ? crime.vehicleReverseSteerDir : 0,
+			},
+			dt,
+		);
+		crime.vehicleYaw = yawState.yaw;
+		crime.vehicleSpeed = signedSpeed;
+	}
 
-  let policeAdjacent = false;
-  for (const u of units) {
-    if (u.status === UnitStatus.Pursuing && u.pos.distanceToSquared(crime.vehiclePos) < 5.5 * 5.5) {
-      policeAdjacent = true;
-      break;
-    }
-  }
-  if (policeAdjacent && Math.abs(crime.vehicleSpeed) < 3.5) {
-    crime.vehiclePinnedTimer += dt;
-  } else {
-    crime.vehiclePinnedTimer = Math.max(0, crime.vehiclePinnedTimer - dt);
-  }
+	let policeAdjacent = false;
+	for (const u of units) {
+		if (u.status === UnitStatus.Pursuing && u.pos.distanceToSquared(crime.vehiclePos) < 5.5 * 5.5) {
+			policeAdjacent = true;
+			break;
+		}
+	}
+	if (policeAdjacent && Math.abs(crime.vehicleSpeed) < 3.5) {
+		crime.vehiclePinnedTimer += dt;
+	} else {
+		crime.vehiclePinnedTimer = Math.max(0, crime.vehiclePinnedTimer - dt);
+	}
 
-  crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
-  crime.pos.copy(crime.vehiclePos);
-  if (primary) {
-    primary.pos.copy(crime.vehiclePos);
-  }
+	crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
+	crime.pos.copy(crime.vehiclePos);
+	if (primary) {
+		primary.pos.copy(crime.vehiclePos);
+	}
 
-  if (crime.vehicleRig) {
-    crime.vehicleRig.root.position.copy(crime.vehiclePos);
-    crime.vehicleRig.root.rotation.y = crime.vehicleYaw;
-    applyVehicleWheelVisuals(
-      crime.vehicleRig.wheels,
-      undefined,
-      crime.vehicleSpeed,
-      0,
-      0.33,
-      dt,
-    );
-  }
+	if (crime.vehicleRig) {
+		crime.vehicleRig.root.position.copy(crime.vehiclePos);
+		crime.vehicleRig.root.rotation.y = crime.vehicleYaw;
+		applyVehicleWheelVisuals(
+			crime.vehicleRig.wheels,
+			undefined,
+			crime.vehicleSpeed,
+			0,
+			0.33,
+			dt,
+		);
+	}
 
-  if (crime.vehicleThreatRing) {
-    const pulse = 1 + Math.sin(simTime * 6) * 0.1;
-    crime.vehicleThreatRing.scale.set(pulse, pulse, 1);
-  }
+	if (crime.vehicleThreatRing) {
+		const pulse = 1 + Math.sin(simTime * 6) * 0.1;
+		crime.vehicleThreatRing.scale.set(pulse, pulse, 1);
+	}
 
-  if (crime.vehicleHp <= 0 || crime.vehiclePinnedTimer >= 2.2) {
-    bailOutGetawaySuspect(
-      crime,
-      units,
-      officersById,
-      assailantsById,
-      roadGraph,
-      staticBvh,
-      config,
-      cowardiceLevel,
-      rng,
-      map,
-    );
-  }
+	if (crime.vehicleHp <= 0 || crime.vehiclePinnedTimer >= 2.2) {
+		bailOutGetawaySuspect(
+			crime,
+			units,
+			officersById,
+			assailantsById,
+			roadGraph,
+			staticBvh,
+			config,
+			cowardiceLevel,
+			rng,
+			map,
+		);
+	}
 }
 
 function updateCrimeSightAndPrediction(
-  c: ActiveCrime,
-  units: PoliceUnit[],
-  officers: OfficerActor[],
-  officersById: Map<string, OfficerActor>,
-  primary: AssailantActor | undefined,
-  staticBvh: StaticObstacleBVH,
-  surface: CustomMapAsset | WorldConfig,
-  simTime: number,
-  mapHalfSize: number,
-  dt: number,
+	c: ActiveCrime,
+	units: PoliceUnit[],
+	officers: OfficerActor[],
+	officersById: Map<string, OfficerActor>,
+	primary: AssailantActor | undefined,
+	staticBvh: StaticObstacleBVH,
+	surface: CustomMapAsset | WorldConfig,
+	simTime: number,
+	mapHalfSize: number,
+	dt: number,
 ): void {
-  const actualPos = c.inVehiclePursuit ? c.vehiclePos : (primary?.pos ?? c.pos);
-  const sightRadiusSq = 76 * 76;
-  let spotted = false;
+	const actualPos = c.inVehiclePursuit ? c.vehiclePos : (primary?.pos ?? c.pos);
+	const sightRadiusSq = 76 * 76;
+	let spotted = false;
 
-  for (const off of officers) {
-    if (off.hp <= 0 || off.locationState === 'in_precinct') continue;
-    const dx = actualPos.x - off.pos.x;
-    const dz = actualPos.z - off.pos.z;
-    if (dx * dx + dz * dz > sightRadiusSq) continue;
-    if (staticBvh.raycastSegment(off.pos.x, off.pos.z, actualPos.x, actualPos.z).clear) {
-      spotted = true;
-      break;
-    }
-  }
+	for (const off of officers) {
+		if (off.hp <= 0 || off.locationState === "in_precinct") continue;
+		const dx = actualPos.x - off.pos.x;
+		const dz = actualPos.z - off.pos.z;
+		if (dx * dx + dz * dz > sightRadiusSq) continue;
+		if (staticBvh.raycastSegment(off.pos.x, off.pos.z, actualPos.x, actualPos.z).clear) {
+			spotted = true;
+			break;
+		}
+	}
 
-  if (!spotted) {
-    for (const u of units) {
-      if (u.status === UnitStatus.AtStation || u.immobilized) continue;
-      const hasLivingCrew = u.officerRefs.some((oid) => (officersById.get(oid)?.hp ?? 0) > 0);
-      if (!hasLivingCrew) continue;
-      const dx = actualPos.x - u.pos.x;
-      const dz = actualPos.z - u.pos.z;
-      if (dx * dx + dz * dz > sightRadiusSq) continue;
-      if (staticBvh.raycastSegment(u.pos.x, u.pos.z, actualPos.x, actualPos.z).clear) {
-        spotted = true;
-        break;
-      }
-    }
-  }
+	if (!spotted) {
+		for (const u of units) {
+			if (u.status === UnitStatus.AtStation || u.immobilized) continue;
+			const hasLivingCrew = u.officerRefs.some((oid) => (officersById.get(oid)?.hp ?? 0) > 0);
+			if (!hasLivingCrew) continue;
+			const dx = actualPos.x - u.pos.x;
+			const dz = actualPos.z - u.pos.z;
+			if (dx * dx + dz * dz > sightRadiusSq) continue;
+			if (staticBvh.raycastSegment(u.pos.x, u.pos.z, actualPos.x, actualPos.z).clear) {
+				spotted = true;
+				break;
+			}
+		}
+	}
 
-  if (spotted) {
-    c.hasLineOfSight = true;
-    c.everSpotted = true;
-    c.sightLostSec = 0;
-    c.lastSeenSimTime = simTime;
-    if (c.inVehiclePursuit) {
-      c.lastKnownVel.set(c.vehicleDyn.vx, 0, c.vehicleDyn.vz);
-    } else if (primary && dt > 1e-4) {
-      const vx = (actualPos.x - c.lastKnownPos.x) / dt;
-      const vz = (actualPos.z - c.lastKnownPos.z) / dt;
-      const spd = Math.hypot(vx, vz);
-      if (spd > 8.5) {
-        c.lastKnownVel.set((vx / spd) * 4.2, 0, (vz / spd) * 4.2);
-      } else {
-        c.lastKnownVel.set(vx, 0, vz);
-      }
-    }
-    c.lastKnownPos.copy(actualPos);
-    c.predictedPos.copy(actualPos);
-  } else {
-    c.hasLineOfSight = false;
-    c.sightLostSec += dt;
-    if (c.everSpotted) {
-      // Extrapolate last known position along last seen velocity vector with smooth decay
-      const tPred = Math.min(c.sightLostSec, 7.5) * 0.72;
-      const maxCoord = Math.max(40, mapHalfSize - 10);
-      c.predictedPos.set(
-        THREE.MathUtils.clamp(c.lastKnownPos.x + c.lastKnownVel.x * tPred, -maxCoord, maxCoord),
-        0,
-        THREE.MathUtils.clamp(c.lastKnownPos.z + c.lastKnownVel.z * tPred, -maxCoord, maxCoord),
-      );
-      staticBvh.resolveCircle(c.predictedPos, 1.4);
-      c.predictedPos.y = getSurfaceHeight(c.predictedPos.x, c.predictedPos.z, surface);
-    } else {
-      c.predictedPos.copy(c.reportedPos);
-    }
-  }
+	if (spotted) {
+		c.hasLineOfSight = true;
+		c.everSpotted = true;
+		c.sightLostSec = 0;
+		c.lastSeenSimTime = simTime;
+		if (c.inVehiclePursuit) {
+			c.lastKnownVel.set(c.vehicleDyn.vx, 0, c.vehicleDyn.vz);
+		} else if (primary && dt > 1e-4) {
+			const vx = (actualPos.x - c.lastKnownPos.x) / dt;
+			const vz = (actualPos.z - c.lastKnownPos.z) / dt;
+			const spd = Math.hypot(vx, vz);
+			if (spd > 8.5) {
+				c.lastKnownVel.set((vx / spd) * 4.2, 0, (vz / spd) * 4.2);
+			} else {
+				c.lastKnownVel.set(vx, 0, vz);
+			}
+		}
+		c.lastKnownPos.copy(actualPos);
+		c.predictedPos.copy(actualPos);
+	} else {
+		c.hasLineOfSight = false;
+		c.sightLostSec += dt;
+		if (c.everSpotted) {
+			// Extrapolate last known position along last seen velocity vector with smooth decay
+			const tPred = Math.min(c.sightLostSec, 7.5) * 0.72;
+			const maxCoord = Math.max(40, mapHalfSize - 10);
+			c.predictedPos.set(
+				THREE.MathUtils.clamp(c.lastKnownPos.x + c.lastKnownVel.x * tPred, -maxCoord, maxCoord),
+				0,
+				THREE.MathUtils.clamp(c.lastKnownPos.z + c.lastKnownVel.z * tPred, -maxCoord, maxCoord),
+			);
+			staticBvh.resolveCircle(c.predictedPos, 1.4);
+			c.predictedPos.y = getSurfaceHeight(c.predictedPos.x, c.predictedPos.z, surface);
+		} else {
+			c.predictedPos.copy(c.reportedPos);
+		}
+	}
 }
 
 export interface UpdateCrimesParams {
-  crimes: ActiveCrime[];
-  units: PoliceUnit[];
-  officers: OfficerActor[];
-  officersById: Map<string, OfficerActor>;
-  assailants: AssailantActor[];
-  assailantsById: Map<string, AssailantActor>;
-  pedestrians: PedestrianActor[];
-  allVehicles: AvoidanceVehicleProxy[];
-  nailMats: NailMatActor[];
-  persistentWrecks?: PersistentWreck[];
-  persistentCorpses?: PersistentCorpse[];
-  hierarchy: SceneWorldHierarchy;
-  roadGraph: TownRoadGraph;
-  staticBvh: StaticObstacleBVH;
-  config: EngineConfigAsset;
-  combat: CombatSystem;
-  vfx: SimVfxManager;
-  audio: JsonAudioSynth | null;
-  weather: WeatherCondition;
-  cowardiceLevel: number;
-  simTime: number;
-  rng: () => number;
-  map?: CustomMapAsset;
-  onCrimeCleared: () => void;
+	crimes: ActiveCrime[];
+	units: PoliceUnit[];
+	officers: OfficerActor[];
+	officersById: Map<string, OfficerActor>;
+	assailants: AssailantActor[];
+	assailantsById: Map<string, AssailantActor>;
+	pedestrians: PedestrianActor[];
+	allVehicles: AvoidanceVehicleProxy[];
+	nailMats: NailMatActor[];
+	persistentWrecks?: PersistentWreck[];
+	persistentCorpses?: PersistentCorpse[];
+	hierarchy: SceneWorldHierarchy;
+	roadGraph: TownRoadGraph;
+	staticBvh: StaticObstacleBVH;
+	config: EngineConfigAsset;
+	combat: CombatSystem;
+	vfx: SimVfxManager;
+	audio: JsonAudioSynth | null;
+	weather: WeatherCondition;
+	cowardiceLevel: number;
+	simTime: number;
+	rng: () => number;
+	map?: CustomMapAsset;
+	onCrimeCleared: () => void;
 }
 
 export function updateCrimes(params: UpdateCrimesParams, dt: number): void {
-  const {
-    crimes,
-    units,
-    officers,
-    officersById,
-    assailants,
-    assailantsById,
-    pedestrians,
-    allVehicles,
-    nailMats,
-    persistentWrecks,
-    persistentCorpses,
-    hierarchy,
-    roadGraph,
-    staticBvh,
-    config,
-    combat,
-    vfx,
-    audio,
-    weather,
-    cowardiceLevel,
-    simTime,
-    rng,
-    map,
-    onCrimeCleared,
-  } = params;
-  const surface = map ?? config.world;
-  const mapHalfSize = map?.bounds.halfSize ?? config.world.townHalfSize ?? 150;
+	const {
+		crimes,
+		units,
+		officers,
+		officersById,
+		assailants,
+		assailantsById,
+		pedestrians,
+		allVehicles,
+		nailMats,
+		persistentWrecks,
+		persistentCorpses,
+		hierarchy,
+		roadGraph,
+		staticBvh,
+		config,
+		combat,
+		vfx,
+		audio,
+		weather,
+		cowardiceLevel,
+		simTime,
+		rng,
+		map,
+		onCrimeCleared,
+	} = params;
+	const surface = map ?? config.world;
+	const mapHalfSize = map?.bounds.halfSize ?? config.world.townHalfSize ?? 150;
 
-  for (let i = crimes.length - 1; i >= 0; i--) {
-    const c = crimes[i];
-    c.elapsedSec += dt;
+	for (let i = crimes.length - 1; i >= 0; i--) {
+		const c = crimes[i];
+		c.elapsedSec += dt;
 
-    const assignedUnits = units.filter(
-      (u) => u.targetCrimeId === c.id && u.status !== UnitStatus.Retreating,
-    );
-    c.assignedUnitIds = assignedUnits.map((u) => u.id);
-    c.assignedOfficerRefs = assignedUnits.flatMap((u) => u.officerRefs);
+		const assignedUnits = units.filter(
+			(u) => u.targetCrimeId === c.id && u.status !== UnitStatus.Retreating,
+		);
+		c.assignedUnitIds = assignedUnits.map((u) => u.id);
+		c.assignedOfficerRefs = assignedUnits.flatMap((u) => u.officerRefs);
 
-    const crimeAssailants: AssailantActor[] = [];
-    for (const aid of c.assailantRefs) {
-      const a = assailantsById.get(aid);
-      if (a) crimeAssailants.push(a);
-    }
-    const primary = resolveCrimePrimaryAssailant(c, assailantsById);
-    const anyAlive = crimeAssailants.some((a) => a.alive);
+		const crimeAssailants: AssailantActor[] = [];
+		for (const aid of c.assailantRefs) {
+			const a = assailantsById.get(aid);
+			if (a) crimeAssailants.push(a);
+		}
+		const primary = resolveCrimePrimaryAssailant(c, assailantsById);
+		const anyAlive = crimeAssailants.some((a) => a.alive);
 
-    if (primary && !c.inVehiclePursuit) {
-      c.pos.copy(primary.pos);
-    }
+		if (primary && !c.inVehiclePursuit) {
+			c.pos.copy(primary.pos);
+		}
 
-    if (anyAlive) {
-      updateCrimeSightAndPrediction(
-        c,
-        units,
-        officers,
-        officersById,
-        primary,
-        staticBvh,
-        surface,
-        simTime,
-        mapHalfSize,
-        dt,
-      );
-    }
+		if (anyAlive) {
+			updateCrimeSightAndPrediction(
+				c,
+				units,
+				officers,
+				officersById,
+				primary,
+				staticBvh,
+				surface,
+				simTime,
+				mapHalfSize,
+				dt,
+			);
+		}
 
-    if (!anyAlive) {
-      c.incidentStatus = 'resolved';
-    } else if (c.inVehiclePursuit) {
-      c.incidentStatus = 'pursuit';
-    } else if (
-      assignedUnits.some(
-        (u) => u.status === UnitStatus.Dismounting || u.status === UnitStatus.Engaging,
-      )
-    ) {
-      c.incidentStatus = 'on_scene';
-    } else if (assignedUnits.length > 0) {
-      c.incidentStatus = 'dispatched';
-    } else {
-      c.incidentStatus = 'reported';
-    }
+		if (!anyAlive) {
+			c.incidentStatus = "resolved";
+		} else if (c.inVehiclePursuit) {
+			c.incidentStatus = "pursuit";
+		} else if (
+			assignedUnits.some(
+				(u) => u.status === UnitStatus.Dismounting || u.status === UnitStatus.Engaging,
+			)
+		) {
+			c.incidentStatus = "on_scene";
+		} else if (assignedUnits.length > 0) {
+			c.incidentStatus = "dispatched";
+		} else {
+			c.incidentStatus = "reported";
+		}
 
-    if (anyAlive) {
-      const activelyEngaged = assignedUnits.some(
-        (u) =>
-          u.status === UnitStatus.Dismounting ||
-          u.status === UnitStatus.Engaging ||
-          (u.status === UnitStatus.Pursuing &&
-            u.pos.distanceToSquared(c.vehiclePos) < 28 * 28),
-      );
-      if (activelyEngaged) {
-        c.engagedSec += dt;
-      }
+		if (anyAlive) {
+			const activelyEngaged = assignedUnits.some(
+				(u) =>
+					u.status === UnitStatus.Dismounting ||
+					u.status === UnitStatus.Engaging ||
+					(u.status === UnitStatus.Pursuing &&
+						u.pos.distanceToSquared(c.vehiclePos) < 28 * 28),
+			);
+			if (activelyEngaged) {
+				c.engagedSec += dt;
+			}
 
-      let kiaOfficers = 0;
-      let injuredOfficers = 0;
-      let fleeingOfficers = 0;
-      for (const u of assignedUnits) {
-        for (const o of resolveUnitOfficers(u, officersById)) {
-          if (o.hp <= 0) kiaOfficers++;
-          else if (o.hp < 65) injuredOfficers++;
-          if (o.hp > 0 && o.cowardiceState === 'fleeing') fleeingOfficers++;
-        }
-      }
+			let kiaOfficers = 0;
+			let injuredOfficers = 0;
+			let fleeingOfficers = 0;
+			for (const u of assignedUnits) {
+				for (const o of resolveUnitOfficers(u, officersById)) {
+					if (o.hp <= 0) kiaOfficers++;
+					else if (o.hp < 65) injuredOfficers++;
+					if (o.hp > 0 && o.cowardiceState === "fleeing") fleeingOfficers++;
+				}
+			}
 
-      const casualtyBoost = kiaOfficers * 24 + fleeingOfficers * 8 + injuredOfficers * 7;
-      const delayBoost =
-        c.incidentStatus === 'reported' || c.incidentStatus === 'dispatched'
-          ? Math.min(16, c.elapsedSec * 0.45)
-          : Math.min(12, c.elapsedSec * 0.25);
-      c.urgency = THREE.MathUtils.clamp(
-        Math.round(c.baseUrgency + casualtyBoost + delayBoost),
-        10,
-        100,
-      );
-      c.urgencyLevel = computeUrgencyLevel(c.urgency);
-    }
+			const casualtyBoost = kiaOfficers * 24 + fleeingOfficers * 8 + injuredOfficers * 7;
+			const delayBoost =
+				c.incidentStatus === "reported" || c.incidentStatus === "dispatched"
+					? Math.min(16, c.elapsedSec * 0.45)
+					: Math.min(12, c.elapsedSec * 0.25);
+			c.urgency = THREE.MathUtils.clamp(
+				Math.round(c.baseUrgency + casualtyBoost + delayBoost),
+				10,
+				100,
+			);
+			c.urgencyLevel = computeUrgencyLevel(c.urgency);
+		}
 
-    if (c.vehicleRig && c.vehicleSmokeTimer > 0) {
-      c.vehicleSmokeTimer -= dt;
-      c.vehicleSmokeAccum += dt;
-      if (c.vehicleSmokeAccum >= 0.12) {
-        c.vehicleSmokeAccum = 0;
-        const hoodX = c.vehiclePos.x + Math.sin(c.vehicleYaw) * 1.65;
-        const hoodZ = c.vehiclePos.z + Math.cos(c.vehicleYaw) * 1.65;
-        vfx.spawnSmokePuff(hoodX, 1.0, hoodZ, 0.95, 0.48, 0.78, 2.5);
-      }
-    }
+		if (c.vehicleRig && c.vehicleSmokeTimer > 0) {
+			c.vehicleSmokeTimer -= dt;
+			c.vehicleSmokeAccum += dt;
+			if (c.vehicleSmokeAccum >= 0.12) {
+				c.vehicleSmokeAccum = 0;
+				const hoodX = c.vehiclePos.x + Math.sin(c.vehicleYaw) * 1.65;
+				const hoodZ = c.vehiclePos.z + Math.cos(c.vehicleYaw) * 1.65;
+				vfx.spawnSmokePuff(hoodX, 1.0, hoodZ, 0.95, 0.48, 0.78, 2.5);
+			}
+		}
 
-    if (anyAlive && c.inVehiclePursuit && c.vehicleRig) {
-      updateGetawayVehicle(
-        c,
-        units,
-        officersById,
-        assailantsById,
-        pedestrians,
-        allVehicles,
-        nailMats,
-        roadGraph,
-        staticBvh,
-        config,
-        vfx,
-        weather,
-        cowardiceLevel,
-        simTime,
-        rng,
-        dt,
-        map,
-      );
-      continue;
-    }
+		if (anyAlive && c.inVehiclePursuit && c.vehicleRig) {
+			updateGetawayVehicle(
+				c,
+				units,
+				officersById,
+				assailantsById,
+				pedestrians,
+				allVehicles,
+				nailMats,
+				roadGraph,
+				staticBvh,
+				config,
+				vfx,
+				weather,
+				cowardiceLevel,
+				simTime,
+				rng,
+				dt,
+				map,
+			);
+			continue;
+		}
 
-    if (anyAlive) {
-      for (const a of crimeAssailants) {
-        combat.updateAssailantCombat(
-          a,
-          officers,
-          cowardiceLevel,
-          staticBvh,
-          audio,
-          simTime,
-          dt,
-        );
-      }
-    } else {
-      for (const a of crimeAssailants) {
-        stepRagdollPhysics(a.ragdoll, a.pos, a.rig, staticBvh, surface, dt);
-      }
-      c.cleanupTimer -= dt;
-      if (c.cleanupTimer <= 0) {
-        // Persist dead suspect bodies and wrecked suspect vehicles until debris cap is reached
-        for (const a of crimeAssailants) {
-          if (a.rig.threatRing) a.rig.threatRing.visible = false;
-          if (a.rig.muzzleFlash) a.rig.muzzleFlash.visible = false;
-          const aIdx = assailants.indexOf(a);
-          if (aIdx >= 0) assailants.splice(aIdx, 1);
-          assailantsById.delete(a.id);
+		if (anyAlive) {
+			for (const a of crimeAssailants) {
+				combat.updateAssailantCombat(
+					a,
+					officers,
+					cowardiceLevel,
+					staticBvh,
+					audio,
+					simTime,
+					dt,
+				);
+			}
+		} else {
+			for (const a of crimeAssailants) {
+				stepRagdollPhysics(a.ragdoll, a.pos, a.rig, staticBvh, surface, dt);
+			}
+			c.cleanupTimer -= dt;
+			if (c.cleanupTimer <= 0) {
+				// Persist dead suspect bodies and wrecked suspect vehicles until debris cap is reached
+				for (const a of crimeAssailants) {
+					if (a.rig.threatRing) a.rig.threatRing.visible = false;
+					if (a.rig.muzzleFlash) a.rig.muzzleFlash.visible = false;
+					const aIdx = assailants.indexOf(a);
+					if (aIdx >= 0) assailants.splice(aIdx, 1);
+					assailantsById.delete(a.id);
 
-          if (persistentCorpses && !a.inVehicle) {
-            a.ragdoll.active = false;
-            a.pos.y = getSurfaceHeight(a.pos.x, a.pos.z, surface) + 0.16;
-            a.rig.root.position.copy(a.pos);
-            a.rig.root.rotation.set(Math.PI * 0.5, a.yaw, 0);
-            persistentCorpses.push({
-              id: a.id,
-              kind: 'suspect',
-              object: a.rig.root,
-              x: a.pos.x,
-              z: a.pos.z,
-              createdAt: simTime,
-            });
-          } else {
-            hierarchy.removeEntity(a.rig.root);
-            disposeEntityObject(a.rig.root);
-          }
-        }
-        if (c.vehicleRig) {
-          if (c.vehicleThreatRing) {
-            c.vehicleRig.root.remove(c.vehicleThreatRing);
-          }
-          if (persistentWrecks) {
-            persistentWrecks.push({
-              id: `wreck-${c.id}`,
-              kind: 'suspect_vehicle',
-              object: c.vehicleRig.root,
-              x: c.vehiclePos.x,
-              z: c.vehiclePos.z,
-              yaw: c.vehicleYaw,
-              createdAt: simTime,
-            });
-          } else {
-            hierarchy.removeEntity(c.vehicleRig.root);
-            disposeEntityObject(c.vehicleRig.root);
-          }
-        }
-        crimes.splice(i, 1);
-        onCrimeCleared();
-      }
-    }
-  }
+					if (persistentCorpses && !a.inVehicle) {
+						a.ragdoll.active = false;
+						a.pos.y = getSurfaceHeight(a.pos.x, a.pos.z, surface) + 0.16;
+						a.rig.root.position.copy(a.pos);
+						a.rig.root.rotation.set(Math.PI * 0.5, a.yaw, 0);
+						persistentCorpses.push({
+							id: a.id,
+							kind: "suspect",
+							object: a.rig.root,
+							x: a.pos.x,
+							z: a.pos.z,
+							createdAt: simTime,
+						});
+					} else {
+						hierarchy.removeEntity(a.rig.root);
+						disposeEntityObject(a.rig.root);
+					}
+				}
+				if (c.vehicleRig) {
+					if (c.vehicleThreatRing) {
+						c.vehicleRig.root.remove(c.vehicleThreatRing);
+					}
+					if (persistentWrecks) {
+						persistentWrecks.push({
+							id: `wreck-${c.id}`,
+							kind: "suspect_vehicle",
+							object: c.vehicleRig.root,
+							x: c.vehiclePos.x,
+							z: c.vehiclePos.z,
+							yaw: c.vehicleYaw,
+							createdAt: simTime,
+						});
+					} else {
+						hierarchy.removeEntity(c.vehicleRig.root);
+						disposeEntityObject(c.vehicleRig.root);
+					}
+				}
+				crimes.splice(i, 1);
+				onCrimeCleared();
+			}
+		}
+	}
 }
 
