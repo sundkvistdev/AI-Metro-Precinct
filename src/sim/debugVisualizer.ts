@@ -4,6 +4,7 @@ import {
   ActiveCrime,
   AssailantActor,
   CivilianVehicle,
+  OfficerActor,
   PedestrianActor,
   PoliceUnit,
   resolveCrimePrimaryAssailant,
@@ -185,6 +186,7 @@ export class AIDebugVisualizer {
     flags: AIDebugFlags,
     data: {
       units: PoliceUnit[];
+      officers?: OfficerActor[];
       civilianCars: CivilianVehicle[];
       crimes: ActiveCrime[];
       assailantsById: Map<string, AssailantActor>;
@@ -204,7 +206,7 @@ export class AIDebugVisualizer {
 
     const roadY = (data.roadGraph?.roadSurfaceY ?? 0.035) + 0.55;
 
-    // 1. Police A* Waypoints
+    // 1. Police A* Waypoints (Vehicles + Dismounted Officer Foot Paths)
     this.policeLines.begin();
     if (flags.showPolicePaths) {
       for (const u of data.units) {
@@ -220,6 +222,23 @@ export class AIDebugVisualizer {
           this.policeLines.addSegment(wp.x - 0.5, roadY, wp.z, wp.x + 0.5, roadY, wp.z);
           px = wp.x;
           pz = wp.z;
+        }
+      }
+      if (data.officers) {
+        for (const off of data.officers) {
+          if (off.hp <= 0 || off.boardingState !== 'dismounted') continue;
+          const path = off.footNav.path;
+          if (!path || off.footNav.idx >= path.length) continue;
+          let px = off.pos.x;
+          let pz = off.pos.z;
+          const fy = off.pos.y + 0.35;
+          for (let i = off.footNav.idx; i < path.length; i++) {
+            const wp = path[i];
+            this.policeLines.addSegment(px, fy, pz, wp.x, fy, wp.z);
+            this.policeLines.addSegment(wp.x - 0.28, fy, wp.z, wp.x + 0.28, fy, wp.z);
+            px = wp.x;
+            pz = wp.z;
+          }
         }
       }
     }
@@ -399,6 +418,21 @@ export class AIDebugVisualizer {
               roadY + 0.15 + ped.jumpY,
               ped.pos.z + ped.velZ * 0.45,
             );
+          }
+          if (
+            ped.activeGoal !== 'SIDEWALK_STROLL' &&
+            ped.footNav.path &&
+            ped.footNav.idx < ped.footNav.path.length
+          ) {
+            let px = ped.pos.x;
+            let pz = ped.pos.z;
+            const fy = ped.pos.y + 0.3;
+            for (let i = ped.footNav.idx; i < ped.footNav.path.length; i++) {
+              const wp = ped.footNav.path[i];
+              this.avoidLines.addSegment(px, fy, pz, wp.x, fy, wp.z);
+              px = wp.x;
+              pz = wp.z;
+            }
           }
         }
       }

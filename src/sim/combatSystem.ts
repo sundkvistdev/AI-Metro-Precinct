@@ -2,19 +2,32 @@ import * as THREE from 'three';
 import { CustomMapAsset, EngineConfigAsset } from '../assets/assetTypes';
 import { JsonAudioSynth } from '../assets/jsonAudioSynth';
 import { StaticObstacleBVH } from './bvh';
+import { AvoidanceVehicleProxy } from './drivingAvoidance';
 import { playBoundAudioEvent } from './eventBindings';
-import { applyRigidHumanoidPose } from './humanoidAnim';
+import {
+  computeFootSteeringAndAvoidance,
+  FootNavGrid,
+  resolveHumanoidWithVehiclesAndEnv,
+} from './footNav';
+import {
+  applyRigidHumanoidPose,
+  beginRagdollRecoveryAnim,
+  HumanoidAnimMode,
+  stepHumanoidAnim,
+} from './humanoidAnim';
 import { getSurfaceHeight, WorldConfig } from './roadGraph';
 import {
   ActiveCrime,
   AssailantActor,
   BulletTracer,
   CivilianVehicle,
+  FootNavState,
   OfficerActor,
   PedestrianActor,
   PoliceUnit,
 } from './simActors';
 import { PoliceVehicleKind, UnitStatus, WeaponKind } from './types';
+import { normalizeAngle } from './vehiclePhysics';
 import { SimVfxManager, stepRagdollPhysics, triggerRagdoll } from './vfx';
 
 export interface VehicleHumanoidCollider {
@@ -477,6 +490,97 @@ export class CombatSystem {
     }
   }
 
+  private steerActorAlongNavGoal(
+    id: string,
+    pos: THREE.Vector3,
+    nav: FootNavState,
+    goalX: number,
+    goalZ: number,
+    speed: number,
+    roadCostScale: number,
+    staticBvh: StaticObstacleBVH,
+    footNav: FootNavGrid | null | undefined,
+    allVehicles: AvoidanceVehicleProxy[],
+    dt: number,
+  ): { dirX: number; dirZ: number; distToGoal: number } {
+    const distToGoal = Math.hypot(goalX - pos.x, goalZ - pos.z);
+    if (nav.avoidTimer > 0) nav.avoidTimer = Math.max(0, nav.avoidTimer - dt);
+    nav.repathTimer = Math.max(0, nav.repathTimer - dt);
+
+    let desiredX = goalX - pos.x;
+    let desiredZ = goalZ - pos.z;
+
+    if (footNav && distToGoal > 1.5) {
+      const goalMovedSq = (goalX - nav.goalX) ** 2 + (goalZ - nav.goalZ) ** 2;
+      const movedSinceLast = Math.hypot(pos.x - nav.lastPos.x, pos.z - nav.lastPos.z);
+      if (speed > 0.4 && movedSinceLast < speed * dt * 0.18) {
+        nav.stuckTimer += dt;
+      } else {
+        nav.stuckTimer = Math.max(0, nav.stuckTimer - dt * 2);
+      }
+      nav.lastPos.copy(pos);
+
+      if (
+        nav.path.length === 0 ||
+        nav.idx >= nav.path.length ||
+        goalMovedSq > 2.2 * 2.2 ||
+        nav.repathTimer <= 0 ||
+        nav.stuckTimer > 0.85
+      ) {
+        nav.goalX = goalX;
+        nav.goalZ = goalZ;
+        nav.path = footNav.findPath(pos.x, pos.z, goalX, goalZ, staticBvh, {
+          roadCostScale,
+        });
+        nav.idx = 0;
+        nav.repathTimer = 0.75;
+        if (nav.stuckTimer > 0.85) {
+          nav.avoidSign = nav.avoidSign === 1 ? -1 : 1;
+          nav.avoidTimer = 1.4;
+          nav.stuckTimer = 0;
+        }
+      }
+
+      while (nav.idx < nav.path.length - 1) {
+        const wp = nav.path[nav.idx];
+        if ((wp.x - pos.x) ** 2 + (wp.z - pos.z) ** 2 < 1.35 * 1.35) {
+          nav.idx++;
+        } else {
+          break;
+        }
+      }
+
+      const activeWp = nav.path[Math.min(nav.idx, Math.max(0, nav.path.length - 1))];
+      if (activeWp) {
+        desiredX = activeWp.x - pos.x;
+        desiredZ = activeWp.z - pos.z;
+      }
+    }
+
+    const avoid = computeFootSteeringAndAvoidance({
+      selfId: id,
+      pos,
+      desiredDirX: desiredX,
+      desiredDirZ: desiredZ,
+      speed,
+      radius: 0.46,
+      lookahead: Math.max(2.0, speed * 0.55),
+      staticBvh,
+      vehicles: allVehicles,
+      prevSideSign: nav.avoidTimer > 0 ? nav.avoidSign : undefined,
+    });
+    if (avoid.avoided && nav.avoidTimer <= 0) {
+      nav.avoidSign = avoid.chosenSideSign;
+      nav.avoidTimer = 0.9;
+    }
+
+    return {
+      dirX: avoid.dirX,
+      dirZ: avoid.dirZ,
+      distToGoal,
+    };
+  }
+
   public updateOfficerCombat(
     off: OfficerActor,
     idx: number,
@@ -488,34 +592,40 @@ export class CombatSystem {
     audio: JsonAudioSynth | null,
     dt: number,
     knownTargetPos?: THREE.Vector3,
+    footNav?: FootNavGrid | null,
+    allVehicles: AvoidanceVehicleProxy[] = [],
   ): void {
     if (!this.weapons || (!this.world && !this.map)) return;
     const world = this.surfaceSource;
 
     if (off.hp <= 0) {
+      off.activeGoal = 'INCAPACITATED';
       if (off.ragdoll.active) {
         stepRagdollPhysics(off.ragdoll, off.pos, off.rig, staticBvh, world, dt);
       } else {
         off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world) + 0.16;
         off.rig.root.position.copy(off.pos);
         off.rig.root.rotation.set(Math.PI * 0.5, off.yaw, 0);
-        applyRigidHumanoidPose(off.rig, 'dead_flat', { snap: true });
+        stepHumanoidAnim(off.rig, off.anim, 'dead_flat', { dt, snap: true });
       }
       if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
       return;
     }
 
     if (off.ragdoll.active) {
+      off.activeGoal = 'INCAPACITATED';
       stepRagdollPhysics(off.ragdoll, off.pos, off.rig, staticBvh, world, dt);
       off.ragdoll.recoverTimer -= dt;
       if (off.ragdoll.recoverTimer <= 0) {
+        const fallPitch = off.ragdoll.pitch;
         off.ragdoll.active = false;
         off.hp = Math.max(off.hp, 35);
         off.morale = off.isHeavy ? 65 : 15;
         off.cowardiceState = off.isHeavy ? 'steady' : 'fleeing';
         off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
         off.rig.root.rotation.set(0, off.yaw, 0);
-        applyRigidHumanoidPose(off.rig, 'idle', { snap: true });
+        beginRagdollRecoveryAnim(off.anim, Math.min(Math.PI * 0.45, Math.abs(fallPitch)));
+        stepHumanoidAnim(off.rig, off.anim, 'ragdoll_recover', { dt });
       }
       return;
     }
@@ -556,33 +666,50 @@ export class CombatSystem {
     }
 
     if (off.cowardiceState === 'fleeing') {
-      let dirX = -ux;
-      let dirZ = -uz;
-      if (anchorPos) {
-        const fleeDx = anchorPos.x - off.pos.x;
-        const fleeDz = anchorPos.z - off.pos.z;
-        const fleeDist = Math.hypot(fleeDx, fleeDz);
-        if (fleeDist > 1.8) {
-          dirX = fleeDx / fleeDist;
-          dirZ = fleeDz / fleeDist;
-        }
+      off.activeGoal = 'RETREAT';
+      const goalX = anchorPos ? anchorPos.x : off.pos.x - ux * 24;
+      const goalZ = anchorPos ? anchorPos.z : off.pos.z - uz * 24;
+      const navDir = this.steerActorAlongNavGoal(
+        off.id,
+        off.pos,
+        off.footNav,
+        goalX,
+        goalZ,
+        5.8,
+        0.38,
+        staticBvh,
+        footNav,
+        allVehicles,
+        dt,
+      );
+      const runSpd = navDir.distToGoal > 1.4 ? 5.8 : 0;
+      off.velX = THREE.MathUtils.damp(off.velX, navDir.dirX * runSpd, 11, dt);
+      off.velZ = THREE.MathUtils.damp(off.velZ, navDir.dirZ * runSpd, 11, dt);
+      const actSpd = Math.hypot(off.velX, off.velZ);
+      if (actSpd > 0.15) {
+        const tYaw = Math.atan2(off.velX, off.velZ);
+        off.yaw = normalizeAngle(off.yaw + THREE.MathUtils.clamp(normalizeAngle(tYaw - off.yaw), -9 * dt, 9 * dt));
+        off.pos.x += off.velX * dt;
+        off.pos.z += off.velZ * dt;
+        resolveHumanoidWithVehiclesAndEnv(off.pos, 0.46, staticBvh, allVehicles);
+        off.walkPhase += dt * actSpd * 2.7;
       }
-      off.yaw = Math.atan2(dirX, dirZ);
-      off.pos.x += dirX * 5.8 * dt;
-      off.pos.z += dirZ * 5.8 * dt;
-      staticBvh.resolveCircle(off.pos, 0.48);
       off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
-
-      off.walkPhase += dt * 15;
-      applyRigidHumanoidPose(off.rig, 'run', { phase: off.walkPhase, dt });
+      stepHumanoidAnim(off.rig, off.anim, actSpd > 3.6 ? 'sprint' : actSpd > 0.2 ? 'run' : 'crouch_cover', {
+        phase: off.walkPhase,
+        dt,
+      });
       if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
-
       off.rig.root.position.copy(off.pos);
       off.rig.root.rotation.set(0, off.yaw, 0);
       return;
     }
 
-    off.yaw = Math.atan2(ux, uz);
+    off.activeGoal = 'ENGAGE_COMBAT';
+    const aimYaw = Math.atan2(ux, uz);
+    off.yaw = normalizeAngle(
+      off.yaw + THREE.MathUtils.clamp(normalizeAngle(aimYaw - off.yaw), -11 * dt, 11 * dt),
+    );
 
     off.strafeTimer -= dt;
     if (off.strafeTimer <= 0) {
@@ -595,50 +722,124 @@ export class CombatSystem {
 
     let moveX = 0;
     let moveZ = 0;
-    let moving = false;
+    let targetMoveSpd = 0;
+    let takingCover = false;
     const isSuppressed = off.cowardiceState === 'suppressed';
     const preferredRange =
       off.weaponKind === 'rifle' ? (idx % 2 === 0 ? 14.5 : 17.5) : idx % 2 === 0 ? 9.5 : 12.0;
 
-    if (isSuppressed) {
-      if (dist < 19) {
-        moveX = -ux * 0.8 + perpX * 0.45;
-        moveZ = -uz * 0.8 + perpZ * 0.45;
-        moving = true;
-      }
-    } else {
-      if (!hasLos) {
-        // Advance toward predicted / last known position, fanning slightly to clear corner
-        if (dist > 3.2) {
-          moveX = ux * 0.82 + perpX * 0.42;
-          moveZ = uz * 0.82 + perpZ * 0.42;
-        } else {
-          moveX = perpX * 0.9;
-          moveZ = perpZ * 0.9;
+    if (isSuppressed || (off.reloadTimer > 0 && hasLos && actualDist < 22)) {
+      if (footNav) {
+        const cover = footNav.findCoverSpot(off.pos.x, off.pos.z, beliefPos.x, beliefPos.z, 14, staticBvh);
+        if (cover) {
+          const navDir = this.steerActorAlongNavGoal(
+            off.id,
+            off.pos,
+            off.footNav,
+            cover.x,
+            cover.z,
+            4.6,
+            0.4,
+            staticBvh,
+            footNav,
+            allVehicles,
+            dt,
+          );
+          if (navDir.distToGoal > 1.0) {
+            moveX = navDir.dirX;
+            moveZ = navDir.dirZ;
+            targetMoveSpd = isSuppressed ? 4.4 : 3.8;
+          } else {
+            takingCover = true;
+          }
         }
-        moving = true;
-      } else if (dist > preferredRange) {
-        moveX = ux * 0.88 + perpX * 0.35;
-        moveZ = uz * 0.88 + perpZ * 0.35;
-        moving = true;
-      } else if (dist < 6.0) {
-        moveX = -ux * 0.6 + perpX * 0.6;
-        moveZ = -uz * 0.6 + perpZ * 0.6;
-        moving = true;
-      } else if (off.reloadTimer > 0) {
-        moveX = perpX * 0.65;
-        moveZ = perpZ * 0.65;
-        moving = true;
       }
+      if (!takingCover && targetMoveSpd === 0 && dist < 19) {
+        const steer = computeFootSteeringAndAvoidance({
+          selfId: off.id,
+          pos: off.pos,
+          desiredDirX: -ux * 0.8 + perpX * 0.45,
+          desiredDirZ: -uz * 0.8 + perpZ * 0.45,
+          speed: 3.8,
+          staticBvh,
+          vehicles: allVehicles,
+        });
+        moveX = steer.dirX;
+        moveZ = steer.dirZ;
+        targetMoveSpd = 3.8;
+      }
+    } else if (!hasLos) {
+      // Navigate smoothly around buildings toward predicted/flanked coordinates using FootNavGrid
+      const flankLat = (idx % 2 === 0 ? 1 : -1) * (3.5 + (off.traits.diligence * 3.0));
+      const flankGoalX = beliefPos.x + perpX * flankLat;
+      const flankGoalZ = beliefPos.z + perpZ * flankLat;
+      const navDir = this.steerActorAlongNavGoal(
+        off.id,
+        off.pos,
+        off.footNav,
+        flankGoalX,
+        flankGoalZ,
+        5.2,
+        0.38,
+        staticBvh,
+        footNav,
+        allVehicles,
+        dt,
+      );
+      moveX = navDir.dirX;
+      moveZ = navDir.dirZ;
+      targetMoveSpd = navDir.distToGoal > 1.2 ? 5.2 : 0;
+    } else if (dist > preferredRange) {
+      const steer = computeFootSteeringAndAvoidance({
+        selfId: off.id,
+        pos: off.pos,
+        desiredDirX: ux * 0.88 + perpX * 0.38,
+        desiredDirZ: uz * 0.88 + perpZ * 0.38,
+        speed: off.isHeavy ? 4.2 : 4.7,
+        staticBvh,
+        vehicles: allVehicles,
+      });
+      moveX = steer.dirX;
+      moveZ = steer.dirZ;
+      targetMoveSpd = (off.isHeavy ? 4.2 : 4.7) * steer.speedScale;
+    } else if (dist < 6.0) {
+      const steer = computeFootSteeringAndAvoidance({
+        selfId: off.id,
+        pos: off.pos,
+        desiredDirX: -ux * 0.65 + perpX * 0.6,
+        desiredDirZ: -uz * 0.65 + perpZ * 0.6,
+        speed: 4.1,
+        staticBvh,
+        vehicles: allVehicles,
+      });
+      moveX = steer.dirX;
+      moveZ = steer.dirZ;
+      targetMoveSpd = 4.1 * steer.speedScale;
+    } else if (off.reloadTimer > 0) {
+      const steer = computeFootSteeringAndAvoidance({
+        selfId: off.id,
+        pos: off.pos,
+        desiredDirX: perpX,
+        desiredDirZ: perpZ,
+        speed: 2.6,
+        staticBvh,
+        vehicles: allVehicles,
+      });
+      moveX = steer.dirX;
+      moveZ = steer.dirZ;
+      targetMoveSpd = 2.6 * steer.speedScale;
     }
 
+    off.velX = THREE.MathUtils.damp(off.velX, moveX * targetMoveSpd, 10, dt);
+    off.velZ = THREE.MathUtils.damp(off.velZ, moveZ * targetMoveSpd, 10, dt);
+    const actualMoveSpd = Math.hypot(off.velX, off.velZ);
+    const moving = actualMoveSpd > 0.2;
+
     if (moving) {
-      const mLen = Math.hypot(moveX, moveZ) || 1;
-      const moveSpd = isSuppressed ? 3.8 : !hasLos ? 5.2 : off.isHeavy ? 4.2 : 4.7;
-      off.pos.x += (moveX / mLen) * moveSpd * dt;
-      off.pos.z += (moveZ / mLen) * moveSpd * dt;
-      staticBvh.resolveCircle(off.pos, 0.48);
-      off.walkPhase += dt * 11;
+      off.pos.x += off.velX * dt;
+      off.pos.z += off.velZ * dt;
+      resolveHumanoidWithVehiclesAndEnv(off.pos, 0.46, staticBvh, allVehicles);
+      off.walkPhase += dt * Math.max(4.5, actualMoveSpd * 2.5);
     }
 
     off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
@@ -651,7 +852,7 @@ export class CombatSystem {
       off.recoilKick = THREE.MathUtils.damp(off.recoilKick, 0, 16, dt);
     }
 
-    const combatPoseMode =
+    const upperCombatClip: HumanoidAnimMode =
       off.reloadTimer > 0
         ? 'reload'
         : isSuppressed
@@ -659,16 +860,26 @@ export class CombatSystem {
         : off.weaponKind === 'rifle'
         ? 'aim_rifle'
         : 'aim_pistol';
-    applyRigidHumanoidPose(off.rig, combatPoseMode, {
+    const baseLocomotion: HumanoidAnimMode =
+      takingCover
+        ? 'crouch_cover'
+        : actualMoveSpd > 4.2
+        ? 'run'
+        : moving
+        ? 'walk'
+        : isSuppressed
+        ? 'crouch_cover'
+        : upperCombatClip;
+    const useUpperLayer =
+      baseLocomotion !== upperCombatClip && (moving || baseLocomotion === 'crouch_cover');
+
+    stepHumanoidAnim(off.rig, off.anim, baseLocomotion, {
       phase: moving ? off.walkPhase : 0,
       dt,
       recoilKick: off.recoilKick,
-      snap: !moving && off.reloadTimer <= 0 && !isSuppressed && off.recoilKick < 0.01 ? false : false,
+      upperMode: useUpperLayer ? upperCombatClip : null,
+      upperWeight: useUpperLayer ? (baseLocomotion === 'run' && !hasLos ? 0.55 : 0.95) : 0,
     });
-    if (!moving) {
-      off.rig.leftLeg.rotation.x = THREE.MathUtils.damp(off.rig.leftLeg.rotation.x, 0, 12, dt);
-      off.rig.rightLeg.rotation.x = THREE.MathUtils.damp(off.rig.rightLeg.rotation.x, 0, 12, dt);
-    }
 
     if (off.muzzleTimer > 0) {
       off.muzzleTimer -= dt;
@@ -739,34 +950,40 @@ export class CombatSystem {
     anchorPos: THREE.Vector3 | null,
     staticBvh: StaticObstacleBVH,
     dt: number,
+    footNav?: FootNavGrid | null,
+    allVehicles: AvoidanceVehicleProxy[] = [],
   ): void {
     if (!this.world && !this.map) return;
     const world = this.surfaceSource;
     const roamBound = Math.max(120, this.mapHalfSize - 36);
 
     if (off.hp <= 0) {
+      off.activeGoal = 'INCAPACITATED';
       if (off.ragdoll.active) {
         stepRagdollPhysics(off.ragdoll, off.pos, off.rig, staticBvh, world, dt);
       } else {
         off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world) + 0.16;
         off.rig.root.position.copy(off.pos);
         off.rig.root.rotation.set(Math.PI * 0.5, off.yaw, 0);
-        applyRigidHumanoidPose(off.rig, 'dead_flat', { snap: true });
+        stepHumanoidAnim(off.rig, off.anim, 'dead_flat', { dt, snap: true });
       }
       return;
     }
 
     if (off.ragdoll.active) {
+      off.activeGoal = 'INCAPACITATED';
       stepRagdollPhysics(off.ragdoll, off.pos, off.rig, staticBvh, world, dt);
       off.ragdoll.recoverTimer -= dt;
       if (off.ragdoll.recoverTimer <= 0) {
+        const fallPitch = off.ragdoll.pitch;
         off.ragdoll.active = false;
         off.hp = off.maxHp;
         off.morale = 85;
         off.cowardiceState = 'steady';
         off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
         off.rig.root.rotation.set(0, off.yaw, 0);
-        applyRigidHumanoidPose(off.rig, 'idle', { snap: true });
+        beginRagdollRecoveryAnim(off.anim, Math.min(Math.PI * 0.45, Math.abs(fallPitch)));
+        stepHumanoidAnim(off.rig, off.anim, 'ragdoll_recover', { dt });
       }
       return;
     }
@@ -777,10 +994,14 @@ export class CombatSystem {
 
     if (off.roamPauseTimer > 0) {
       off.roamPauseTimer -= dt;
+      off.velX = THREE.MathUtils.damp(off.velX, 0, 12, dt);
+      off.velZ = THREE.MathUtils.damp(off.velZ, 0, 12, dt);
       off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
-      applyRigidHumanoidPose(off.rig, 'idle', {
+      const lookClip: HumanoidAnimMode =
+        Math.floor((off.roamPauseTimer + idx) * 0.6) % 3 === 0 ? 'radio_call' : 'idle_look';
+      stepHumanoidAnim(off.rig, off.anim, lookClip, {
         dt,
-        headLookYaw: Math.sin(off.roamPauseTimer * 2.2 + idx) * 0.35,
+        headLookYaw: Math.sin(off.roamPauseTimer * 2.0 + idx) * 0.35,
       });
       off.rig.root.position.copy(off.pos);
       off.rig.root.rotation.set(0, off.yaw, 0);
@@ -789,71 +1010,87 @@ export class CombatSystem {
 
     off.roamTimer -= dt;
     if (!off.roamTarget || off.roamTimer <= 0) {
-      const baseAnchorX = anchorPos ? anchorPos.x : off.pos.x;
-      const baseAnchorZ = anchorPos ? anchorPos.z : off.pos.z;
-      const anchorX = THREE.MathUtils.lerp(off.pos.x, baseAnchorX, 0.2);
-      const anchorZ = THREE.MathUtils.lerp(off.pos.z, baseAnchorZ, 0.2);
       let picked: THREE.Vector3 | null = null;
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const ang = this.rng() * Math.PI * 2;
-        const rad = 14 + this.rng() * 26;
-        const cx = THREE.MathUtils.clamp(anchorX + Math.cos(ang) * rad, -roamBound, roamBound);
-        const cz = THREE.MathUtils.clamp(anchorZ + Math.sin(ang) * rad, -roamBound, roamBound);
-        const cand = new THREE.Vector3(cx, getSurfaceHeight(cx, cz, world), cz);
-        staticBvh.resolveCircle(cand, 0.65);
-        cand.y = getSurfaceHeight(cand.x, cand.z, world);
-        if (cand.distanceToSquared(off.pos) > 8 * 8) {
-          picked = cand;
-          break;
+      if (footNav && footNav.pois.length > 0 && this.rng() < 0.55) {
+        const baseX = anchorPos ? anchorPos.x : off.pos.x;
+        const baseZ = anchorPos ? anchorPos.z : off.pos.z;
+        const nearPois = footNav.pois.filter(
+          (p) =>
+            (p.x - baseX) ** 2 + (p.z - baseZ) ** 2 < 46 * 46 &&
+            (p.x - off.pos.x) ** 2 + (p.z - off.pos.z) ** 2 > 5 * 5,
+        );
+        if (nearPois.length > 0) {
+          const poi = nearPois[Math.floor(this.rng() * nearPois.length)];
+          picked = new THREE.Vector3(poi.x, getSurfaceHeight(poi.x, poi.z, world), poi.z);
+        }
+      }
+      if (!picked) {
+        const baseAnchorX = anchorPos ? anchorPos.x : off.pos.x;
+        const baseAnchorZ = anchorPos ? anchorPos.z : off.pos.z;
+        const anchorX = THREE.MathUtils.lerp(off.pos.x, baseAnchorX, 0.25);
+        const anchorZ = THREE.MathUtils.lerp(off.pos.z, baseAnchorZ, 0.25);
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const ang = this.rng() * Math.PI * 2;
+          const rad = 12 + this.rng() * 22;
+          const cx = THREE.MathUtils.clamp(anchorX + Math.cos(ang) * rad, -roamBound, roamBound);
+          const cz = THREE.MathUtils.clamp(anchorZ + Math.sin(ang) * rad, -roamBound, roamBound);
+          const cand = footNav
+            ? footNav.findNearestWalkablePos(cx, cz, 5)
+            : new THREE.Vector3(cx, getSurfaceHeight(cx, cz, world), cz);
+          if (cand && cand.distanceToSquared(off.pos) > 7 * 7) {
+            picked = cand;
+            break;
+          }
         }
       }
       const fbX = THREE.MathUtils.clamp(
-        off.pos.x + (idx % 2 === 0 ? 12 : -12),
+        off.pos.x + (idx % 2 === 0 ? 10 : -10),
         -roamBound + 4,
         roamBound - 4,
       );
       const fbZ = THREE.MathUtils.clamp(off.pos.z + 10, -roamBound + 4, roamBound - 4);
       off.roamTarget = picked ?? new THREE.Vector3(fbX, getSurfaceHeight(fbX, fbZ, world), fbZ);
-      off.roamTimer = 7 + this.rng() * 5;
+      off.roamTimer = 9 + this.rng() * 6;
     }
 
-    const dx = off.roamTarget.x - off.pos.x;
-    const dz = off.roamTarget.z - off.pos.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 1.1) {
+    const navDir = this.steerActorAlongNavGoal(
+      off.id,
+      off.pos,
+      off.footNav,
+      off.roamTarget.x,
+      off.roamTarget.z,
+      2.35,
+      0.75,
+      staticBvh,
+      footNav,
+      allVehicles,
+      dt,
+    );
+
+    if (navDir.distToGoal < 1.25) {
       off.roamTarget = null;
-      off.roamPauseTimer = 1.0 + this.rng() * 1.6;
+      off.roamPauseTimer = 1.6 + this.rng() * 2.4;
+      off.velX = 0;
+      off.velZ = 0;
+      stepHumanoidAnim(off.rig, off.anim, 'idle_look', { dt });
     } else {
-      const spd = 2.45;
-      const ux = dx / dist;
-      const uz = dz / dist;
-      const prevX = off.pos.x;
-      const prevZ = off.pos.z;
-
-      off.pos.x += ux * spd * dt;
-      off.pos.z += uz * spd * dt;
-      staticBvh.resolveCircle(off.pos, 0.48);
-
-      const moved = Math.hypot(off.pos.x - prevX, off.pos.z - prevZ);
-      if (moved < spd * dt * 0.25) {
-        const slideSign = idx % 2 === 0 ? 1 : -1;
-        off.pos.x += -uz * slideSign * spd * dt;
-        off.pos.z += ux * slideSign * spd * dt;
-        staticBvh.resolveCircle(off.pos, 0.48);
-        if (Math.hypot(off.pos.x - prevX, off.pos.z - prevZ) < spd * dt * 0.15) {
-          off.roamTarget = null;
-        }
+      const spd = 2.35;
+      off.velX = THREE.MathUtils.damp(off.velX, navDir.dirX * spd, 8.5, dt);
+      off.velZ = THREE.MathUtils.damp(off.velZ, navDir.dirZ * spd, 8.5, dt);
+      const actSpd = Math.hypot(off.velX, off.velZ);
+      if (actSpd > 0.08) {
+        const tYaw = Math.atan2(off.velX, off.velZ);
+        off.yaw = normalizeAngle(
+          off.yaw + THREE.MathUtils.clamp(normalizeAngle(tYaw - off.yaw), -6.5 * dt, 6.5 * dt),
+        );
+        off.pos.x += off.velX * dt;
+        off.pos.z += off.velZ * dt;
+        resolveHumanoidWithVehiclesAndEnv(off.pos, 0.46, staticBvh, allVehicles);
+        off.walkPhase += dt * actSpd * 3.6;
+        stepHumanoidAnim(off.rig, off.anim, 'walk', { phase: off.walkPhase, dt });
+      } else {
+        stepHumanoidAnim(off.rig, off.anim, 'idle', { dt });
       }
-
-      const stepDx = off.pos.x - prevX;
-      const stepDz = off.pos.z - prevZ;
-      off.yaw =
-        stepDx * stepDx + stepDz * stepDz > 1e-6
-          ? Math.atan2(stepDx, stepDz)
-          : Math.atan2(ux, uz);
-
-      off.walkPhase += dt * 7.5;
-      applyRigidHumanoidPose(off.rig, 'walk', { phase: off.walkPhase, dt });
     }
 
     off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
@@ -869,6 +1106,8 @@ export class CombatSystem {
     audio: JsonAudioSynth | null,
     simTime: number,
     dt: number,
+    footNav?: FootNavGrid | null,
+    allVehicles: AvoidanceVehicleProxy[] = [],
   ): void {
     if (!this.weapons || (!this.world && !this.map)) return;
     const world = this.surfaceSource;
@@ -898,7 +1137,7 @@ export class CombatSystem {
         assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world) + 0.16;
         assailant.rig.root.position.copy(assailant.pos);
         assailant.rig.root.rotation.set(Math.PI * 0.5, assailant.yaw, 0);
-        applyRigidHumanoidPose(assailant.rig, 'dead_flat', { snap: true });
+        stepHumanoidAnim(assailant.rig, assailant.anim, 'dead_flat', { dt, snap: true });
       }
       return;
     }
@@ -907,10 +1146,12 @@ export class CombatSystem {
       stepRagdollPhysics(assailant.ragdoll, assailant.pos, assailant.rig, staticBvh, world, dt);
       assailant.ragdoll.recoverTimer -= dt;
       if (assailant.ragdoll.recoverTimer <= 0 && assailant.alive) {
+        const fallPitch = assailant.ragdoll.pitch;
         assailant.ragdoll.active = false;
         assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
         assailant.rig.root.rotation.set(0, assailant.yaw, 0);
-        applyRigidHumanoidPose(assailant.rig, 'idle', { snap: true });
+        beginRagdollRecoveryAnim(assailant.anim, Math.min(Math.PI * 0.45, Math.abs(fallPitch)));
+        stepHumanoidAnim(assailant.rig, assailant.anim, 'ragdoll_recover', { dt });
       }
       return;
     }
@@ -928,7 +1169,7 @@ export class CombatSystem {
 
     assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
 
-    if (targetOfficer && minD < 44 * 44) {
+    if (targetOfficer && minD < 48 * 48) {
       const dx = targetOfficer.pos.x - assailant.pos.x;
       const dz = targetOfficer.pos.z - assailant.pos.z;
       const dist = Math.hypot(dx, dz) || 1;
@@ -941,7 +1182,10 @@ export class CombatSystem {
         targetOfficer.pos.z,
       ).clear;
 
-      assailant.yaw = Math.atan2(ux, uz);
+      const aimYaw = Math.atan2(ux, uz);
+      assailant.yaw = normalizeAngle(
+        assailant.yaw + THREE.MathUtils.clamp(normalizeAngle(aimYaw - assailant.yaw), -10 * dt, 10 * dt),
+      );
       assailant.rig.root.rotation.y = assailant.yaw;
 
       assailant.moveTimer -= dt;
@@ -953,24 +1197,83 @@ export class CombatSystem {
       const perpZ = ux * assailant.strafeDir;
       let moveX = perpX * 0.85;
       let moveZ = perpZ * 0.85;
-      if (dist < 7.5) {
-        moveX -= ux * 0.7;
-        moveZ -= uz * 0.7;
-      } else if (!hasLos) {
-        moveX += ux * 0.35;
-        moveZ += uz * 0.35;
-      }
-      const mLen = Math.hypot(moveX, moveZ) || 1;
       const spd = assailant.hp < 45 ? 4.4 : 3.2;
-      assailant.pos.x += (moveX / mLen) * spd * dt;
-      assailant.pos.z += (moveZ / mLen) * spd * dt;
-      staticBvh.resolveCircle(assailant.pos, 0.5);
+
+      if (assailant.hp < 42 && footNav) {
+        const cover = footNav.findCoverSpot(
+          assailant.pos.x,
+          assailant.pos.z,
+          targetOfficer.pos.x,
+          targetOfficer.pos.z,
+          14,
+          staticBvh,
+        );
+        if (cover) {
+          const navDir = this.steerActorAlongNavGoal(
+            assailant.id,
+            assailant.pos,
+            assailant.footNav,
+            cover.x,
+            cover.z,
+            spd,
+            0.45,
+            staticBvh,
+            footNav,
+            allVehicles,
+            dt,
+          );
+          moveX = navDir.dirX;
+          moveZ = navDir.dirZ;
+        }
+      } else if (!hasLos && footNav) {
+        const navDir = this.steerActorAlongNavGoal(
+          assailant.id,
+          assailant.pos,
+          assailant.footNav,
+          targetOfficer.pos.x + perpX * 3,
+          targetOfficer.pos.z + perpZ * 3,
+          spd,
+          0.45,
+          staticBvh,
+          footNav,
+          allVehicles,
+          dt,
+        );
+        moveX = navDir.dirX;
+        moveZ = navDir.dirZ;
+      } else {
+        if (dist < 7.5) {
+          moveX -= ux * 0.7;
+          moveZ -= uz * 0.7;
+        } else if (!hasLos) {
+          moveX += ux * 0.35;
+          moveZ += uz * 0.35;
+        }
+        const steer = computeFootSteeringAndAvoidance({
+          selfId: assailant.id,
+          pos: assailant.pos,
+          desiredDirX: moveX,
+          desiredDirZ: moveZ,
+          speed: spd,
+          staticBvh,
+          vehicles: allVehicles,
+        });
+        moveX = steer.dirX;
+        moveZ = steer.dirZ;
+      }
+
+      assailant.velX = THREE.MathUtils.damp(assailant.velX, moveX * spd, 9.5, dt);
+      assailant.velZ = THREE.MathUtils.damp(assailant.velZ, moveZ * spd, 9.5, dt);
+      const actSpd = Math.hypot(assailant.velX, assailant.velZ);
+      assailant.pos.x += assailant.velX * dt;
+      assailant.pos.z += assailant.velZ * dt;
+      resolveHumanoidWithVehiclesAndEnv(assailant.pos, 0.5, staticBvh, allVehicles);
       assailant.pos.x = THREE.MathUtils.clamp(assailant.pos.x, -roamBound, roamBound);
       assailant.pos.z = THREE.MathUtils.clamp(assailant.pos.z, -roamBound, roamBound);
       assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
       assailant.rig.root.position.copy(assailant.pos);
 
-      assailant.walkPhase += dt * 9;
+      assailant.walkPhase += dt * Math.max(4, actSpd * 2.6);
       const sSpec = this.weapons[assailant.weaponKind];
       if (assailant.reloadTimer > 0) {
         assailant.reloadTimer -= dt;
@@ -978,15 +1281,23 @@ export class CombatSystem {
       } else {
         assailant.recoilKick = THREE.MathUtils.damp(assailant.recoilKick, 0, 14, dt);
       }
-      applyRigidHumanoidPose(
-        assailant.rig,
+
+      const upperMode: HumanoidAnimMode =
         assailant.reloadTimer > 0
           ? 'reload'
           : assailant.weaponKind === 'rifle'
           ? 'aim_rifle'
-          : 'aim_pistol',
-        { phase: assailant.walkPhase, dt, recoilKick: assailant.recoilKick },
-      );
+          : 'aim_pistol';
+      const baseLoc: HumanoidAnimMode =
+        actSpd > 3.8 ? 'run' : actSpd > 0.25 ? 'walk' : upperMode;
+
+      stepHumanoidAnim(assailant.rig, assailant.anim, baseLoc, {
+        phase: assailant.walkPhase,
+        dt,
+        recoilKick: assailant.recoilKick,
+        upperMode: baseLoc !== upperMode ? upperMode : null,
+        upperWeight: baseLoc !== upperMode ? 0.92 : 0,
+      });
 
       assailant.fireCooldown -= dt;
       if (hasLos && assailant.reloadTimer <= 0 && assailant.fireCooldown <= 0) {
@@ -1036,35 +1347,54 @@ export class CombatSystem {
         }
       }
     } else if (!assailant.crimeId) {
-      // Standalone spawned assailants prowl nearby until engaged
       assailant.roamTimer -= dt;
       if (!assailant.roamTarget || assailant.roamTimer <= 0) {
-        const ang = this.rng() * Math.PI * 2;
-        const rad = 6 + this.rng() * 14;
-        const cx = THREE.MathUtils.clamp(assailant.pos.x + Math.cos(ang) * rad, -roamBound, roamBound);
-        const cz = THREE.MathUtils.clamp(assailant.pos.z + Math.sin(ang) * rad, -roamBound, roamBound);
-        assailant.roamTarget = new THREE.Vector3(cx, getSurfaceHeight(cx, cz, world), cz);
-        assailant.roamTimer = 5 + this.rng() * 4;
+        let picked: THREE.Vector3 | null = null;
+        if (footNav && footNav.pois.length > 0 && this.rng() < 0.5) {
+          const poi = footNav.pois[Math.floor(this.rng() * footNav.pois.length)];
+          picked = new THREE.Vector3(poi.x, getSurfaceHeight(poi.x, poi.z, world), poi.z);
+        } else {
+          const ang = this.rng() * Math.PI * 2;
+          const rad = 8 + this.rng() * 16;
+          const cx = THREE.MathUtils.clamp(assailant.pos.x + Math.cos(ang) * rad, -roamBound, roamBound);
+          const cz = THREE.MathUtils.clamp(assailant.pos.z + Math.sin(ang) * rad, -roamBound, roamBound);
+          picked = new THREE.Vector3(cx, getSurfaceHeight(cx, cz, world), cz);
+        }
+        assailant.roamTarget = picked;
+        assailant.roamTimer = 7 + this.rng() * 5;
       }
-      const dx = assailant.roamTarget.x - assailant.pos.x;
-      const dz = assailant.roamTarget.z - assailant.pos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 1.0) {
-        assailant.yaw = Math.atan2(dx, dz);
-        assailant.pos.x += (dx / dist) * 2.1 * dt;
-        assailant.pos.z += (dz / dist) * 2.1 * dt;
-        staticBvh.resolveCircle(assailant.pos, 0.5);
+      const navDir = this.steerActorAlongNavGoal(
+        assailant.id,
+        assailant.pos,
+        assailant.footNav,
+        assailant.roamTarget.x,
+        assailant.roamTarget.z,
+        2.15,
+        0.8,
+        staticBvh,
+        footNav,
+        allVehicles,
+        dt,
+      );
+      if (navDir.distToGoal > 1.1) {
+        const tYaw = Math.atan2(navDir.dirX, navDir.dirZ);
+        assailant.yaw = normalizeAngle(
+          assailant.yaw + THREE.MathUtils.clamp(normalizeAngle(tYaw - assailant.yaw), -6.5 * dt, 6.5 * dt),
+        );
+        assailant.pos.x += navDir.dirX * 2.1 * dt;
+        assailant.pos.z += navDir.dirZ * 2.1 * dt;
+        resolveHumanoidWithVehiclesAndEnv(assailant.pos, 0.5, staticBvh, allVehicles);
         assailant.walkPhase += dt * 7;
-        applyRigidHumanoidPose(assailant.rig, 'walk', { phase: assailant.walkPhase, dt });
+        stepHumanoidAnim(assailant.rig, assailant.anim, 'walk', { phase: assailant.walkPhase, dt });
       } else {
         assailant.roamTarget = null;
-        applyRigidHumanoidPose(assailant.rig, 'idle', { dt });
+        stepHumanoidAnim(assailant.rig, assailant.anim, 'idle_look', { dt });
       }
       assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
       assailant.rig.root.position.copy(assailant.pos);
       assailant.rig.root.rotation.set(0, assailant.yaw, 0);
     } else {
-      applyRigidHumanoidPose(assailant.rig, 'idle', { dt });
+      stepHumanoidAnim(assailant.rig, assailant.anim, 'idle_look', { dt });
       assailant.rig.root.position.copy(assailant.pos);
     }
   }

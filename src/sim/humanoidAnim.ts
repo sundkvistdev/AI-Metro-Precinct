@@ -3,14 +3,27 @@ import { HumanoidRig } from './vehicleModels';
 
 export type HumanoidAnimMode =
   | 'idle'
+  | 'idle_look'
   | 'walk'
   | 'run'
+  | 'sprint'
+  | 'crouch_cover'
   | 'seated'
+  | 'boarding'
+  | 'dismounting'
   | 'aim_pistol'
   | 'aim_rifle'
   | 'reload'
   | 'suppressed'
   | 'jump'
+  | 'talk_gesture'
+  | 'wave'
+  | 'inspect_notepad'
+  | 'examine_ground'
+  | 'radio_call'
+  | 'treat_injured'
+  | 'panic_cower'
+  | 'ragdoll_recover'
   | 'dead_flat';
 
 export interface RigidPoseOptions {
@@ -18,179 +31,665 @@ export interface RigidPoseOptions {
   dt?: number;
   recoilKick?: number;
   headLookYaw?: number;
+  headLookPitch?: number;
   isDriver?: boolean;
   seatedPitch?: number;
   torsoScaleY?: number;
   hipY?: number;
   snap?: boolean;
+  upperMode?: HumanoidAnimMode | null;
+  upperWeight?: number;
+  steerAngle?: number;
+  blendDuration?: number;
 }
 
-function dampOrSet(cur: number, target: number, lambda: number, dt: number, snap: boolean): number {
-  if (snap || dt <= 0) return target;
-  return THREE.MathUtils.damp(cur, target, lambda, dt);
+export interface JointPose {
+  torsoYOffset: number;
+  torsoScaleX: number;
+  torsoScaleY: number;
+  torsoScaleZ: number;
+  torsoPitch: number;
+  torsoYaw: number;
+  torsoRoll: number;
+  headPitch: number;
+  headYaw: number;
+  leftLegX: number;
+  leftLegZ: number;
+  rightLegX: number;
+  rightLegZ: number;
+  leftArmX: number;
+  leftArmZ: number;
+  rightArmX: number;
+  rightArmZ: number;
+  rootPitch: number;
+}
+
+export interface HumanoidAnimState {
+  baseClip: HumanoidAnimMode;
+  prevClip: HumanoidAnimMode;
+  blendT: number;
+  blendDuration: number;
+  upperClip: HumanoidAnimMode | null;
+  upperWeight: number;
+  cyclePhase: number;
+  timeInState: number;
+  recoverBlend: number;
+  recoverStartPitch: number;
+  cur: JointPose;
+}
+
+function createNeutralJointPose(): JointPose {
+  return {
+    torsoYOffset: 0,
+    torsoScaleX: 1,
+    torsoScaleY: 1,
+    torsoScaleZ: 1,
+    torsoPitch: 0,
+    torsoYaw: 0,
+    torsoRoll: 0,
+    headPitch: 0,
+    headYaw: 0,
+    leftLegX: 0,
+    leftLegZ: 0,
+    rightLegX: 0,
+    rightLegZ: 0,
+    leftArmX: -0.08,
+    leftArmZ: 0.05,
+    rightArmX: -0.08,
+    rightArmZ: -0.05,
+    rootPitch: 0,
+  };
+}
+
+export function createHumanoidAnimState(): HumanoidAnimState {
+  return {
+    baseClip: 'idle',
+    prevClip: 'idle',
+    blendT: 1,
+    blendDuration: 0.16,
+    upperClip: null,
+    upperWeight: 0,
+    cyclePhase: 0,
+    timeInState: 0,
+    recoverBlend: 0,
+    recoverStartPitch: 0,
+    cur: createNeutralJointPose(),
+  };
+}
+
+const _rigAnimFallbackCache = new WeakMap<HumanoidRig, HumanoidAnimState>();
+
+function getDefaultBlendDuration(from: HumanoidAnimMode, to: HumanoidAnimMode): number {
+  if (to === 'dead_flat') return 0.14;
+  if (to === 'jump' || to === 'suppressed' || to === 'panic_cower') return 0.1;
+  if (to === 'aim_pistol' || to === 'aim_rifle') return 0.12;
+  if (to === 'boarding' || to === 'dismounting' || to === 'seated') return 0.22;
+  if (from === 'seated' || to === 'ragdoll_recover') return 0.28;
+  return 0.18;
+}
+
+function evalClipPose(
+  clip: HumanoidAnimMode,
+  torsoBaseY: number,
+  phase: number,
+  t: number,
+  opts: RigidPoseOptions,
+): JointPose {
+  const recoil = opts.recoilKick ?? 0;
+  const headLookYaw = opts.headLookYaw ?? 0;
+  const headLookPitch = opts.headLookPitch ?? 0;
+  const out = createNeutralJointPose();
+
+  switch (clip) {
+    case 'dead_flat': {
+      out.torsoPitch = 0;
+      out.headPitch = 0.15;
+      out.headYaw = 0.12;
+      out.leftLegX = 0.12;
+      out.leftLegZ = 0.06;
+      out.rightLegX = -0.08;
+      out.rightLegZ = -0.06;
+      out.leftArmX = -0.22;
+      out.leftArmZ = 0.42;
+      out.rightArmX = -0.18;
+      out.rightArmZ = -0.42;
+      return out;
+    }
+
+    case 'seated': {
+      const hipY = opts.hipY ?? Math.max(0.44, torsoBaseY - 0.34);
+      const seatedPitch = opts.seatedPitch ?? -1.46;
+      const isDriver = Boolean(opts.isDriver);
+      const steer = opts.steerAngle ?? 0;
+      out.torsoYOffset = hipY - torsoBaseY;
+      out.torsoScaleX = 0.92;
+      out.torsoScaleY = opts.torsoScaleY ?? 0.84;
+      out.torsoScaleZ = 0.92;
+      out.torsoPitch = 0.06;
+      out.headYaw = headLookYaw * 0.65;
+      out.leftLegX = seatedPitch;
+      out.rightLegX = seatedPitch;
+      if (isDriver) {
+        out.leftArmX = -0.82 + steer * 0.22;
+        out.rightArmX = -0.82 - steer * 0.22;
+        out.leftArmZ = -0.18;
+        out.rightArmZ = 0.18;
+      } else {
+        out.leftArmX = -0.46 + Math.sin(t * 1.4) * 0.03;
+        out.rightArmX = -0.46 - Math.sin(t * 1.4) * 0.03;
+        out.leftArmZ = 0.08;
+        out.rightArmZ = -0.08;
+      }
+      return out;
+    }
+
+    case 'boarding':
+    case 'dismounting': {
+      const entering = clip === 'boarding';
+      const reach = Math.sin(Math.min(Math.PI, t * Math.PI * 1.8));
+      const hipY = opts.hipY ?? Math.max(0.44, torsoBaseY - 0.34);
+      const targetScaleY = opts.torsoScaleY ?? 0.84;
+      const blendRatio = entering ? THREE.MathUtils.clamp(t * 2.2, 0, 1) : THREE.MathUtils.clamp(1 - t * 2.2, 0, 1);
+      out.torsoYOffset = THREE.MathUtils.lerp(0, hipY - torsoBaseY, blendRatio);
+      out.torsoScaleX = THREE.MathUtils.lerp(1, 0.94, blendRatio);
+      out.torsoScaleY = THREE.MathUtils.lerp(1, targetScaleY, blendRatio);
+      out.torsoScaleZ = THREE.MathUtils.lerp(1, 0.94, blendRatio);
+      out.torsoPitch = 0.16 * reach;
+      out.torsoRoll = entering ? -0.08 : 0.08;
+      out.leftLegX = -0.68 * reach;
+      out.rightLegX = 0.32 * reach;
+      out.leftArmX = -0.65 * reach;
+      out.rightArmX = -0.95 * reach;
+      out.rightArmZ = -0.22;
+      return out;
+    }
+
+    case 'idle': {
+      const breath = Math.sin(t * 2.1);
+      const sway = Math.sin(t * 0.95);
+      out.torsoYOffset = breath * 0.012;
+      out.torsoPitch = breath * 0.014;
+      out.torsoRoll = sway * 0.015;
+      out.headYaw = headLookYaw + sway * 0.06;
+      out.headPitch = headLookPitch + breath * 0.02;
+      out.leftLegX = 0.03;
+      out.rightLegX = -0.03;
+      out.leftArmX = -0.08 + breath * 0.025;
+      out.rightArmX = -0.08 - breath * 0.025;
+      out.leftArmZ = 0.055;
+      out.rightArmZ = -0.055;
+      return out;
+    }
+
+    case 'idle_look': {
+      const scan = Math.sin(t * 1.35) * 0.42;
+      const shift = Math.sin(t * 0.85);
+      out.torsoYOffset = Math.sin(t * 2.2) * 0.012;
+      out.torsoYaw = scan * 0.25;
+      out.torsoRoll = shift * 0.025;
+      out.headYaw = headLookYaw + scan;
+      out.headPitch = headLookPitch + Math.sin(t * 1.9) * 0.05;
+      out.leftLegX = 0.06;
+      out.rightLegX = -0.06;
+      out.leftLegZ = -0.04;
+      out.rightLegZ = 0.04;
+      out.leftArmX = -0.16 + shift * 0.05;
+      out.leftArmZ = 0.09;
+      out.rightArmX = -0.14 - shift * 0.05;
+      out.rightArmZ = -0.09;
+      return out;
+    }
+
+    case 'walk': {
+      const swing = Math.sin(phase) * 0.52;
+      const bounce = Math.abs(Math.sin(phase)) * 0.032;
+      out.torsoYOffset = bounce - 0.014;
+      out.torsoPitch = 0.045;
+      out.torsoYaw = -Math.sin(phase) * 0.07;
+      out.torsoRoll = Math.cos(phase) * 0.022;
+      out.headYaw = headLookYaw + Math.sin(phase) * 0.04;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.leftArmX = -swing * 0.78 - 0.05;
+      out.rightArmX = swing * 0.78 - 0.05;
+      out.leftArmZ = 0.06;
+      out.rightArmZ = -0.06;
+      return out;
+    }
+
+    case 'run': {
+      const swing = Math.sin(phase) * 0.78;
+      const bounce = Math.abs(Math.sin(phase)) * 0.055;
+      out.torsoYOffset = bounce - 0.055;
+      out.torsoPitch = 0.14;
+      out.torsoYaw = -Math.sin(phase) * 0.12;
+      out.torsoRoll = Math.cos(phase) * 0.04;
+      out.headPitch = -0.08 + headLookPitch;
+      out.headYaw = headLookYaw;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.leftArmX = -swing * 1.02 - 0.28;
+      out.rightArmX = swing * 1.02 - 0.28;
+      out.leftArmZ = 0.1;
+      out.rightArmZ = -0.1;
+      return out;
+    }
+
+    case 'sprint': {
+      const swing = Math.sin(phase) * 0.96;
+      const bounce = Math.abs(Math.sin(phase)) * 0.075;
+      out.torsoYOffset = bounce - 0.08;
+      out.torsoPitch = 0.26;
+      out.torsoYaw = -Math.sin(phase) * 0.16;
+      out.torsoRoll = Math.cos(phase) * 0.055;
+      out.headPitch = -0.16 + headLookPitch;
+      out.headYaw = headLookYaw;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.leftArmX = -swing * 1.15 - 0.42;
+      out.rightArmX = swing * 1.15 - 0.42;
+      out.leftArmZ = 0.14;
+      out.rightArmZ = -0.14;
+      return out;
+    }
+
+    case 'jump': {
+      out.torsoYOffset = 0.05;
+      out.torsoPitch = 0.18;
+      out.leftLegX = -0.68;
+      out.rightLegX = 0.52;
+      out.leftArmX = -1.25;
+      out.rightArmX = -1.15;
+      out.leftArmZ = 0.24;
+      out.rightArmZ = -0.24;
+      return out;
+    }
+
+    case 'crouch_cover': {
+      const breath = Math.sin(t * 2.8) * 0.015;
+      out.torsoYOffset = -0.24 + breath;
+      out.torsoPitch = 0.26;
+      out.torsoYaw = -0.18;
+      out.headPitch = -0.18 + headLookPitch;
+      out.headYaw = headLookYaw + 0.18;
+      out.leftLegX = -0.58;
+      out.rightLegX = 0.44;
+      out.leftLegZ = -0.12;
+      out.rightLegZ = 0.12;
+      out.leftArmX = -0.95;
+      out.leftArmZ = -0.32;
+      out.rightArmX = -1.02;
+      out.rightArmZ = 0.18;
+      return out;
+    }
+
+    case 'suppressed': {
+      const swing = Math.sin(phase) * 0.44;
+      const flinch = Math.sin(t * 8.0) * 0.04;
+      out.torsoYOffset = -0.19;
+      out.torsoPitch = 0.22 + flinch;
+      out.headPitch = -0.1 + headLookPitch;
+      out.headYaw = headLookYaw;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.leftLegZ = -0.07;
+      out.rightLegZ = 0.07;
+      out.rightArmX = -Math.PI * 0.36;
+      out.rightArmZ = 0.22;
+      out.leftArmX = -Math.PI * 0.46;
+      out.leftArmZ = -0.44;
+      return out;
+    }
+
+    case 'reload': {
+      const swing = Math.sin(phase) * 0.36;
+      const magPull = Math.sin(t * 6.5) * 0.22;
+      out.torsoYOffset = -0.04;
+      out.torsoPitch = 0.08;
+      out.torsoYaw = 0.14;
+      out.headPitch = 0.16;
+      out.headYaw = -0.1;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.rightArmX = -0.56 + magPull * 0.35;
+      out.rightArmZ = 0.26;
+      out.leftArmX = -0.78 - magPull;
+      out.leftArmZ = -0.4;
+      return out;
+    }
+
+    case 'aim_pistol': {
+      const swing = Math.sin(phase) * 0.48;
+      out.torsoYOffset = Math.abs(Math.sin(phase)) * 0.025 - 0.02;
+      out.torsoPitch = 0.04 - recoil * 0.16;
+      out.headYaw = headLookYaw;
+      out.headPitch = headLookPitch;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.rightArmX = -Math.PI * 0.48 - recoil;
+      out.rightArmZ = 0.22;
+      out.leftArmX = -Math.PI * 0.45 - recoil * 0.65;
+      out.leftArmZ = -0.46;
+      return out;
+    }
+
+    case 'aim_rifle': {
+      const swing = Math.sin(phase) * 0.44;
+      out.torsoYOffset = Math.abs(Math.sin(phase)) * 0.02 - 0.03;
+      out.torsoPitch = 0.07 - recoil * 0.14;
+      out.torsoYaw = -0.14;
+      out.headYaw = headLookYaw + 0.12;
+      out.headPitch = headLookPitch;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.rightArmX = -Math.PI * 0.47 - recoil;
+      out.rightArmZ = 0.2;
+      out.leftArmX = -Math.PI * 0.48 - recoil * 0.7;
+      out.leftArmZ = -0.48;
+      return out;
+    }
+
+    case 'talk_gesture': {
+      const g1 = Math.sin(t * 4.2);
+      const g2 = Math.cos(t * 2.9);
+      out.torsoYOffset = Math.sin(t * 2.2) * 0.012;
+      out.torsoYaw = g2 * 0.16;
+      out.torsoRoll = g1 * 0.03;
+      out.headPitch = Math.sin(t * 5.2) * 0.08 + headLookPitch;
+      out.headYaw = g2 * 0.14 + headLookYaw;
+      out.leftLegX = 0.05;
+      out.rightLegX = -0.05;
+      out.leftArmX = -0.58 + g1 * 0.32;
+      out.leftArmZ = 0.18 + Math.abs(g2) * 0.16;
+      out.rightArmX = -0.52 - g2 * 0.28;
+      out.rightArmZ = -0.16 - Math.abs(g1) * 0.14;
+      return out;
+    }
+
+    case 'wave': {
+      const waveOsc = Math.sin(t * 7.8);
+      out.torsoYOffset = Math.abs(waveOsc) * 0.018;
+      out.torsoRoll = -0.06;
+      out.headYaw = headLookYaw;
+      out.headPitch = -0.06 + headLookPitch;
+      out.leftArmX = -0.12;
+      out.leftArmZ = 0.08;
+      out.rightArmX = -2.42 + waveOsc * 0.18;
+      out.rightArmZ = -0.35 + waveOsc * 0.28;
+      return out;
+    }
+
+    case 'inspect_notepad': {
+      const jot = Math.sin(t * 7.0) * 0.12;
+      out.torsoPitch = 0.1;
+      out.torsoYaw = 0.08;
+      out.headPitch = 0.26;
+      out.headYaw = -0.12 + Math.sin(t * 1.4) * 0.18;
+      out.leftArmX = -0.92;
+      out.leftArmZ = -0.24;
+      out.rightArmX = -0.84 + jot;
+      out.rightArmZ = 0.34 + Math.cos(t * 5.2) * 0.08;
+      return out;
+    }
+
+    case 'examine_ground': {
+      const reach = Math.sin(t * 2.4) * 0.14;
+      out.torsoYOffset = -0.24;
+      out.torsoPitch = 0.56;
+      out.headPitch = 0.34;
+      out.headYaw = Math.sin(t * 1.8) * 0.22;
+      out.leftLegX = -0.54;
+      out.rightLegX = 0.42;
+      out.leftLegZ = -0.1;
+      out.rightLegZ = 0.1;
+      out.leftArmX = -0.85 + reach;
+      out.leftArmZ = 0.08;
+      out.rightArmX = -0.95 - reach;
+      out.rightArmZ = -0.08;
+      return out;
+    }
+
+    case 'radio_call': {
+      const nod = Math.sin(t * 4.5) * 0.05;
+      out.torsoYaw = -0.08;
+      out.headPitch = 0.08 + nod;
+      out.headYaw = -0.24 + headLookYaw * 0.5;
+      out.leftArmX = -1.65;
+      out.leftArmZ = -0.36;
+      out.rightArmX = -0.14;
+      out.rightArmZ = -0.08;
+      return out;
+    }
+
+    case 'treat_injured': {
+      const pulse = Math.sin(t * 4.4);
+      out.torsoYOffset = -0.28 + pulse * 0.025;
+      out.torsoPitch = 0.48 + pulse * 0.06;
+      out.headPitch = 0.36;
+      out.headYaw = Math.sin(t * 1.5) * 0.15;
+      out.leftLegX = -0.62;
+      out.rightLegX = 0.48;
+      out.leftLegZ = -0.12;
+      out.rightLegZ = 0.12;
+      out.leftArmX = -1.12 + pulse * 0.14;
+      out.leftArmZ = -0.16;
+      out.rightArmX = -1.16 - pulse * 0.12;
+      out.rightArmZ = 0.16;
+      return out;
+    }
+
+    case 'panic_cower': {
+      const shiver = Math.sin(t * 15.0) * 0.04;
+      out.torsoYOffset = -0.28;
+      out.torsoPitch = 0.42 + shiver;
+      out.headPitch = 0.28;
+      out.headYaw = shiver * 2.5;
+      out.leftLegX = -0.58;
+      out.rightLegX = -0.44;
+      out.leftLegZ = -0.12;
+      out.rightLegZ = 0.12;
+      out.leftArmX = -2.05;
+      out.leftArmZ = -0.34;
+      out.rightArmX = -2.05;
+      out.rightArmZ = 0.34;
+      return out;
+    }
+
+    case 'ragdoll_recover': {
+      const p = THREE.MathUtils.clamp(t / 0.65, 0, 1);
+      const lift = Math.sin(p * Math.PI);
+      out.torsoYOffset = -0.32 * (1 - p);
+      out.torsoPitch = 0.52 * (1 - p);
+      out.leftLegX = -0.6 * lift;
+      out.rightLegX = 0.35 * lift;
+      out.leftArmX = -1.05 * (1 - p * 0.8);
+      out.rightArmX = -0.95 * (1 - p * 0.8);
+      out.leftArmZ = 0.28 * (1 - p);
+      out.rightArmZ = -0.28 * (1 - p);
+      return out;
+    }
+  }
+}
+
+function lerpJointPose(a: JointPose, b: JointPose, alpha: number): JointPose {
+  const k = alpha * alpha * (3 - 2 * alpha);
+  return {
+    torsoYOffset: THREE.MathUtils.lerp(a.torsoYOffset, b.torsoYOffset, k),
+    torsoScaleX: THREE.MathUtils.lerp(a.torsoScaleX, b.torsoScaleX, k),
+    torsoScaleY: THREE.MathUtils.lerp(a.torsoScaleY, b.torsoScaleY, k),
+    torsoScaleZ: THREE.MathUtils.lerp(a.torsoScaleZ, b.torsoScaleZ, k),
+    torsoPitch: THREE.MathUtils.lerp(a.torsoPitch, b.torsoPitch, k),
+    torsoYaw: THREE.MathUtils.lerp(a.torsoYaw, b.torsoYaw, k),
+    torsoRoll: THREE.MathUtils.lerp(a.torsoRoll, b.torsoRoll, k),
+    headPitch: THREE.MathUtils.lerp(a.headPitch, b.headPitch, k),
+    headYaw: THREE.MathUtils.lerp(a.headYaw, b.headYaw, k),
+    leftLegX: THREE.MathUtils.lerp(a.leftLegX, b.leftLegX, k),
+    leftLegZ: THREE.MathUtils.lerp(a.leftLegZ, b.leftLegZ, k),
+    rightLegX: THREE.MathUtils.lerp(a.rightLegX, b.rightLegX, k),
+    rightLegZ: THREE.MathUtils.lerp(a.rightLegZ, b.rightLegZ, k),
+    leftArmX: THREE.MathUtils.lerp(a.leftArmX, b.leftArmX, k),
+    leftArmZ: THREE.MathUtils.lerp(a.leftArmZ, b.leftArmZ, k),
+    rightArmX: THREE.MathUtils.lerp(a.rightArmX, b.rightArmX, k),
+    rightArmZ: THREE.MathUtils.lerp(a.rightArmZ, b.rightArmZ, k),
+    rootPitch: THREE.MathUtils.lerp(a.rootPitch, b.rootPitch, k),
+  };
+}
+
+function overlayUpperBody(base: JointPose, upper: JointPose, w: number): JointPose {
+  if (w <= 0.001) return base;
+  return {
+    ...base,
+    torsoPitch: THREE.MathUtils.lerp(base.torsoPitch, upper.torsoPitch, w * 0.7),
+    torsoYaw: THREE.MathUtils.lerp(base.torsoYaw, upper.torsoYaw, w * 0.75),
+    headPitch: THREE.MathUtils.lerp(base.headPitch, upper.headPitch, w * 0.85),
+    headYaw: THREE.MathUtils.lerp(base.headYaw, upper.headYaw, w * 0.85),
+    leftArmX: THREE.MathUtils.lerp(base.leftArmX, upper.leftArmX, w),
+    leftArmZ: THREE.MathUtils.lerp(base.leftArmZ, upper.leftArmZ, w),
+    rightArmX: THREE.MathUtils.lerp(base.rightArmX, upper.rightArmX, w),
+    rightArmZ: THREE.MathUtils.lerp(base.rightArmZ, upper.rightArmZ, w),
+  };
+}
+
+export function beginRagdollRecoveryAnim(
+  anim: HumanoidAnimState,
+  fromPitch = Math.PI * 0.44,
+): void {
+  anim.prevClip = anim.baseClip;
+  anim.baseClip = 'ragdoll_recover';
+  anim.blendT = 0;
+  anim.blendDuration = 0.25;
+  anim.timeInState = 0;
+  anim.recoverBlend = 1;
+  anim.recoverStartPitch = fromPitch;
+}
+
+export function stepHumanoidAnim(
+  rig: HumanoidRig,
+  anim: HumanoidAnimState,
+  mode: HumanoidAnimMode,
+  opts: RigidPoseOptions = {},
+): void {
+  const dt = opts.dt ?? 0.016;
+  const phase = opts.phase ?? anim.cyclePhase;
+  const snap = Boolean(opts.snap);
+
+  if (mode !== anim.baseClip) {
+    if (snap) {
+      anim.prevClip = mode;
+      anim.baseClip = mode;
+      anim.blendT = 1;
+      anim.timeInState = 0;
+    } else {
+      anim.prevClip = anim.baseClip;
+      anim.baseClip = mode;
+      anim.blendT = 0;
+      anim.blendDuration = opts.blendDuration ?? getDefaultBlendDuration(anim.prevClip, mode);
+      anim.timeInState = 0;
+    }
+  }
+
+  anim.timeInState += dt;
+  anim.cyclePhase = phase;
+  if (anim.blendT < 1) {
+    anim.blendT = snap
+      ? 1
+      : Math.min(1, anim.blendT + dt / Math.max(0.04, anim.blendDuration));
+  }
+
+  if (anim.recoverBlend > 0) {
+    anim.recoverBlend = snap ? 0 : Math.max(0, anim.recoverBlend - dt / 0.55);
+  }
+
+  let targetPose = evalClipPose(anim.baseClip, rig.torsoBaseY, phase, anim.timeInState, opts);
+  if (anim.blendT < 1 && anim.prevClip !== anim.baseClip) {
+    const prevPose = evalClipPose(anim.prevClip, rig.torsoBaseY, phase, anim.timeInState, opts);
+    targetPose = lerpJointPose(prevPose, targetPose, anim.blendT);
+  }
+
+  const targetUpperMode = opts.upperMode ?? null;
+  const desiredUpperW = targetUpperMode ? opts.upperWeight ?? 1.0 : 0;
+  if (targetUpperMode) {
+    anim.upperClip = targetUpperMode;
+  }
+  anim.upperWeight = snap
+    ? desiredUpperW
+    : THREE.MathUtils.damp(anim.upperWeight, desiredUpperW, 14, Math.max(0.001, dt));
+  if (anim.upperWeight < 0.01 && !targetUpperMode) {
+    anim.upperClip = null;
+  }
+  if (anim.upperClip && anim.upperWeight > 0.01) {
+    const upperPose = evalClipPose(anim.upperClip, rig.torsoBaseY, phase, anim.timeInState, opts);
+    targetPose = overlayUpperBody(targetPose, upperPose, anim.upperWeight);
+  }
+
+  if (anim.recoverBlend > 0) {
+    const r = anim.recoverBlend * anim.recoverBlend;
+    targetPose.rootPitch = anim.recoverStartPitch * r;
+  }
+
+  const jointDamp = snap || dt <= 0 ? 999 : 22;
+  const dampVal = (cur: number, dst: number) =>
+    jointDamp >= 999 ? dst : THREE.MathUtils.damp(cur, dst, jointDamp, dt);
+
+  anim.cur.torsoYOffset = dampVal(anim.cur.torsoYOffset, targetPose.torsoYOffset);
+  anim.cur.torsoScaleX = dampVal(anim.cur.torsoScaleX, targetPose.torsoScaleX);
+  anim.cur.torsoScaleY = dampVal(anim.cur.torsoScaleY, targetPose.torsoScaleY);
+  anim.cur.torsoScaleZ = dampVal(anim.cur.torsoScaleZ, targetPose.torsoScaleZ);
+  anim.cur.torsoPitch = dampVal(anim.cur.torsoPitch, targetPose.torsoPitch);
+  anim.cur.torsoYaw = dampVal(anim.cur.torsoYaw, targetPose.torsoYaw);
+  anim.cur.torsoRoll = dampVal(anim.cur.torsoRoll, targetPose.torsoRoll);
+  anim.cur.headPitch = dampVal(anim.cur.headPitch, targetPose.headPitch);
+  anim.cur.headYaw = dampVal(anim.cur.headYaw, targetPose.headYaw);
+  anim.cur.leftLegX = dampVal(anim.cur.leftLegX, targetPose.leftLegX);
+  anim.cur.leftLegZ = dampVal(anim.cur.leftLegZ, targetPose.leftLegZ);
+  anim.cur.rightLegX = dampVal(anim.cur.rightLegX, targetPose.rightLegX);
+  anim.cur.rightLegZ = dampVal(anim.cur.rightLegZ, targetPose.rightLegZ);
+  anim.cur.leftArmX = dampVal(anim.cur.leftArmX, targetPose.leftArmX);
+  anim.cur.leftArmZ = dampVal(anim.cur.leftArmZ, targetPose.leftArmZ);
+  anim.cur.rightArmX = dampVal(anim.cur.rightArmX, targetPose.rightArmX);
+  anim.cur.rightArmZ = dampVal(anim.cur.rightArmZ, targetPose.rightArmZ);
+  anim.cur.rootPitch = dampVal(anim.cur.rootPitch, targetPose.rootPitch);
+
+  const c = anim.cur;
+  const hipY = rig.torsoBaseY + c.torsoYOffset;
+
+  rig.torso.scale.set(c.torsoScaleX, c.torsoScaleY, c.torsoScaleZ);
+  rig.torso.position.y = hipY;
+  rig.leftLeg.position.y = anim.baseClip === 'seated' || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
+  rig.rightLeg.position.y = anim.baseClip === 'seated' || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
+
+  rig.torso.rotation.set(c.torsoPitch, c.torsoYaw, c.torsoRoll);
+  rig.head.rotation.set(c.headPitch, c.headYaw, 0);
+  rig.leftLeg.rotation.set(c.leftLegX, 0, c.leftLegZ);
+  rig.rightLeg.rotation.set(c.rightLegX, 0, c.rightLegZ);
+  rig.leftArm.rotation.set(c.leftArmX, 0, c.leftArmZ);
+  rig.rightArm.rotation.set(c.rightArmX, 0, c.rightArmZ);
+
+  if (anim.baseClip === 'seated') {
+    rig.root.rotation.set(0, 0, 0);
+  } else if (anim.recoverBlend > 0) {
+    rig.root.rotation.x = c.rootPitch;
+    rig.root.rotation.z = 0;
+  }
+
+  if (anim.baseClip === 'dead_flat' || anim.baseClip === 'seated') {
+    if (rig.muzzleFlash) rig.muzzleFlash.visible = false;
+  }
 }
 
 /**
- * Deterministic rigid-body humanoid pose & animation controller.
- * Keeps torso scale and hip pivots cleanly normalized on standing modes,
- * prevents limb drift across mode changes, and guarantees dead humanoids lie flat.
+ * Backward-compatible rigid humanoid pose & transition wrapper backed by the
+ * persistent joint crossfade cache.
  */
 export function applyRigidHumanoidPose(
   rig: HumanoidRig,
   mode: HumanoidAnimMode,
   opts: RigidPoseOptions = {},
 ): void {
-  const phase = opts.phase ?? 0;
-  const dt = opts.dt ?? 0.016;
-  const snap = Boolean(opts.snap);
-  const recoil = opts.recoilKick ?? 0;
-  const headLookYaw = opts.headLookYaw ?? 0;
-
-  if (mode === 'dead_flat') {
-    rig.torso.scale.set(1, 1, 1);
-    rig.torso.position.y = rig.torsoBaseY;
-    rig.leftLeg.position.y = rig.torsoBaseY;
-    rig.rightLeg.position.y = rig.torsoBaseY;
-    rig.torso.rotation.set(0, 0, 0);
-    rig.head.rotation.set(0.15, 0.12, 0);
-    rig.leftLeg.rotation.set(0.12, 0.08, 0.06);
-    rig.rightLeg.rotation.set(-0.08, -0.08, -0.06);
-    rig.leftArm.rotation.set(-0.22, 0, 0.42);
-    rig.rightArm.rotation.set(-0.18, 0, -0.42);
-    if (rig.muzzleFlash) rig.muzzleFlash.visible = false;
-    return;
+  let state = _rigAnimFallbackCache.get(rig);
+  if (!state) {
+    state = createHumanoidAnimState();
+    _rigAnimFallbackCache.set(rig, state);
   }
-
-  if (mode === 'seated') {
-    const hipY = opts.hipY ?? Math.max(0.44, rig.torsoBaseY - 0.34);
-    const torsoScaleY = opts.torsoScaleY ?? 0.84;
-    const seatedPitch = opts.seatedPitch ?? -1.46;
-    const isDriver = Boolean(opts.isDriver);
-
-    rig.root.rotation.set(0, 0, 0);
-    rig.torso.scale.set(0.92, torsoScaleY, 0.92);
-    rig.torso.position.y = hipY;
-    rig.leftLeg.position.y = hipY;
-    rig.rightLeg.position.y = hipY;
-    rig.torso.rotation.set(0.06, 0, 0);
-    rig.head.rotation.set(0, 0, 0);
-    rig.leftLeg.rotation.set(seatedPitch, 0, 0);
-    rig.rightLeg.rotation.set(seatedPitch, 0, 0);
-    rig.leftArm.rotation.set(isDriver ? -0.82 : -0.48, 0, isDriver ? -0.18 : 0.06);
-    rig.rightArm.rotation.set(isDriver ? -0.82 : -0.48, 0, isDriver ? 0.18 : -0.06);
-    if (rig.muzzleFlash) rig.muzzleFlash.visible = false;
-    return;
-  }
-
-  // Restore standing proportions & pivots cleanly
-  rig.torso.scale.set(1, 1, 1);
-  rig.leftLeg.position.y = rig.torsoBaseY;
-  rig.rightLeg.position.y = rig.torsoBaseY;
-
-  const armBlend = 14;
-  const legBlend = 15;
-
-  let targetTorsoY = rig.torsoBaseY;
-  let targetTorsoPitch = 0;
-  let targetLLegX = 0;
-  let targetRLegX = 0;
-  let targetLArmX = 0;
-  let targetLArmZ = 0;
-  let targetRArmX = 0;
-  let targetRArmZ = 0;
-
-  switch (mode) {
-    case 'idle': {
-      targetLArmX = -0.08;
-      targetRArmX = -0.08;
-      targetLArmZ = 0.05;
-      targetRArmZ = -0.05;
-      break;
-    }
-    case 'walk': {
-      const swing = Math.sin(phase) * 0.48;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetLArmX = -swing * 0.72;
-      targetRArmX = swing * 0.72;
-      targetTorsoPitch = 0.03;
-      break;
-    }
-    case 'run': {
-      const swing = Math.sin(phase) * 0.72;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetLArmX = -swing * 0.92;
-      targetRArmX = swing * 0.92;
-      targetTorsoY = rig.torsoBaseY - 0.04;
-      targetTorsoPitch = 0.1;
-      break;
-    }
-    case 'jump': {
-      targetLLegX = -0.65;
-      targetRLegX = 0.55;
-      targetLArmX = -1.2;
-      targetRArmX = -1.2;
-      targetLArmZ = 0.22;
-      targetRArmZ = -0.22;
-      break;
-    }
-    case 'suppressed': {
-      const swing = Math.sin(phase) * 0.42;
-      targetTorsoY = rig.torsoBaseY - 0.18;
-      targetTorsoPitch = 0.16;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetRArmX = -Math.PI * 0.36;
-      targetRArmZ = 0.22;
-      targetLArmX = -Math.PI * 0.44;
-      targetLArmZ = -0.44;
-      break;
-    }
-    case 'reload': {
-      const swing = Math.sin(phase) * 0.36;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetRArmX = -0.52;
-      targetRArmZ = 0.24;
-      targetLArmX = -0.6;
-      targetLArmZ = -0.38;
-      break;
-    }
-    case 'aim_pistol': {
-      const swing = Math.sin(phase) * 0.48;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetRArmX = -Math.PI * 0.48 - recoil;
-      targetRArmZ = 0.22;
-      targetLArmX = -Math.PI * 0.45 - recoil * 0.65;
-      targetLArmZ = -0.46;
-      break;
-    }
-    case 'aim_rifle': {
-      const swing = Math.sin(phase) * 0.44;
-      targetLLegX = swing;
-      targetRLegX = -swing;
-      targetTorsoPitch = 0.04;
-      targetRArmX = -Math.PI * 0.47 - recoil;
-      targetRArmZ = 0.2;
-      targetLArmX = -Math.PI * 0.48 - recoil * 0.7;
-      targetLArmZ = -0.48;
-      break;
-    }
-  }
-
-  rig.torso.position.y = dampOrSet(rig.torso.position.y, targetTorsoY, 12, dt, snap);
-  rig.torso.rotation.x = dampOrSet(rig.torso.rotation.x, targetTorsoPitch, 12, dt, snap);
-  rig.head.rotation.y = dampOrSet(rig.head.rotation.y, headLookYaw, 10, dt, snap);
-
-  rig.leftLeg.rotation.x = dampOrSet(rig.leftLeg.rotation.x, targetLLegX, legBlend, dt, snap);
-  rig.rightLeg.rotation.x = dampOrSet(rig.rightLeg.rotation.x, targetRLegX, legBlend, dt, snap);
-  rig.leftLeg.rotation.z = dampOrSet(rig.leftLeg.rotation.z, 0, legBlend, dt, snap);
-  rig.rightLeg.rotation.z = dampOrSet(rig.rightLeg.rotation.z, 0, legBlend, dt, snap);
-
-  rig.leftArm.rotation.x = dampOrSet(rig.leftArm.rotation.x, targetLArmX, armBlend, dt, snap);
-  rig.leftArm.rotation.z = dampOrSet(rig.leftArm.rotation.z, targetLArmZ, armBlend, dt, snap);
-  rig.rightArm.rotation.x = dampOrSet(rig.rightArm.rotation.x, targetRArmX, armBlend, dt, snap);
-  rig.rightArm.rotation.z = dampOrSet(rig.rightArm.rotation.z, targetRArmZ, armBlend, dt, snap);
+  stepHumanoidAnim(rig, state, mode, opts);
 }

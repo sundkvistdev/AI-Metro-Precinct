@@ -13,19 +13,35 @@ import {
   computeAvoidanceSteerAndSpeed,
   updateImpatienceAndReverse,
 } from './drivingAvoidance';
+import {
+  FootNavGrid,
+  FootSteeringHumanProxy,
+  computeFootSteeringAndAvoidance,
+  resolveHumanoidWithVehiclesAndEnv,
+} from './footNav';
+import {
+  HumanoidAnimMode,
+  beginRagdollRecoveryAnim,
+  createHumanoidAnimState,
+  stepHumanoidAnim,
+} from './humanoidAnim';
 import { isPointNearArmedNailMat } from './nailMatSystem';
-import { applyRigidHumanoidPose } from './humanoidAnim';
 import { getSurfaceHeight, TownRoadGraph, WorldConfig } from './roadGraph';
 import { SceneWorldHierarchy } from './sceneHierarchy';
 import {
+  ActiveCrime,
   AssailantActor,
   CivilianVehicle,
   NailMatActor,
   OfficerActor,
   PedestrianActor,
+  PersistentWreck,
   PoliceUnit,
+  createActorTraits,
+  createFootNavState,
+  createPedSideQuestState,
 } from './simActors';
-import { WeatherCondition } from './types';
+import { UnitStatus, WeatherCondition } from './types';
 import { createCivilianCar, createHumanoid } from './vehicleModels';
 import {
   applyVehicleWheelVisuals,
@@ -50,10 +66,34 @@ const DEFAULT_PEDESTRIAN_GOALS: AIGoalRuleDef[] = [
     params: { fleeRadius: 34, fleeSpeed: 5.2 },
   },
   {
+    id: 'AID_INJURED',
+    enabled: true,
+    priority: 62,
+    params: { detectRadius: 18, speed: 3.1 },
+  },
+  {
+    id: 'RUBBERNECK_SCENE',
+    enabled: true,
+    priority: 52,
+    params: { detectRadius: 26, viewDist: 9.0, duration: 7.5 },
+  },
+  {
     id: 'AVOID_OBSTACLE',
     enabled: true,
-    priority: 55,
+    priority: 45,
     params: { crowdRadius: 1.65, lookahead: 2.4 },
+  },
+  {
+    id: 'CHAT_PARTNER',
+    enabled: true,
+    priority: 35,
+    params: { radius: 3.6, duration: 6.0 },
+  },
+  {
+    id: 'VISIT_POI',
+    enabled: true,
+    priority: 26,
+    params: { walkSpeed: 1.85, chance: 0.42 },
   },
   {
     id: 'SIDEWALK_STROLL',
@@ -217,9 +257,19 @@ export function spawnPedestrians(
     rig.root.position.copy(pos);
     hierarchy.addEntity(rig.root);
 
+    const anim = createHumanoidAnimState();
+    const traits = createActorTraits(rng, false);
+    const footNav = createFootNavState(pos);
+    const sideQuest = createPedSideQuestState(pos);
+    sideQuest.cooldown = 2.0 + rng() * 6.0;
+
     pedestrians.push({
       id: `ped-${i + 1}`,
       rig,
+      anim,
+      footNav,
+      traits,
+      sideQuest,
       pos,
       yaw: 0,
       velX: 0,
@@ -227,6 +277,7 @@ export function spawnPedestrians(
       jumpY: 0,
       jumpVelY: 0,
       activeGoal: 'SIDEWALK_STROLL',
+      goalHoldTimer: 0,
       blockCx: loop.cx,
       blockCz: loop.cz,
       loopRadius: Math.min(loop.halfW, loop.halfD),
@@ -547,13 +598,21 @@ export function updateCivilianTraffic(
 
 interface PedGoalEvalContext {
   ped: PedestrianActor;
+  pedsById: Map<string, PedestrianActor>;
+  pedestrians: PedestrianActor[];
   allVehicles: AvoidanceVehicleProxy[];
   assailants: AssailantActor[];
+  crimes: ActiveCrime[];
+  units: PoliceUnit[];
+  persistentWrecks: PersistentWreck[];
   staticBvh: StaticObstacleBVH;
   surfaceSource: CustomMapAsset | WorldConfig;
+  footNav: FootNavGrid | null;
+  rng: () => number;
   dt: number;
   nearestThreat: AssailantActor | null;
   evadeVec: { dirX: number; dirZ: number; bestTtc: number } | null;
+  hurtCandidate: PedestrianActor | null;
 }
 
 interface PedGoalAction {
@@ -563,12 +622,95 @@ interface PedGoalAction {
   dirZ: number;
   speed: number;
   goalId: string;
+  useNavPath?: boolean;
+  navGoalX?: number;
+  navGoalZ?: number;
+  roadCostScale?: number;
+  lookYaw?: number;
+  animOverride?: HumanoidAnimMode;
+  upperMode?: HumanoidAnimMode | null;
+  upperWeight?: number;
+  ignorePartnerId?: string | null;
 }
 
 interface PedestrianGoalSpec {
   id: string;
   predicate: (ctx: PedGoalEvalContext, params: Record<string, number>) => boolean;
   execute: (ctx: PedGoalEvalContext, params: Record<string, number>) => PedGoalAction;
+}
+
+function getPedLoopCorner(ped: PedestrianActor): [number, number] {
+  const hw = ped.loopRect ? ped.loopRect.halfW : ped.loopRadius;
+  const hd = ped.loopRect ? ped.loopRect.halfD : ped.loopRadius;
+  const cx = ped.loopRect ? ped.loopRect.cx : ped.blockCx;
+  const cz = ped.loopRect ? ped.loopRect.cz : ped.blockCz;
+  const corners: Array<[number, number]> = [
+    [cx - hw, cz - hd],
+    [cx + hw, cz - hd],
+    [cx + hw, cz + hd],
+    [cx - hw, cz + hd],
+  ];
+  return corners[ped.cornerIdx % 4];
+}
+
+function stepPedFootNavGoal(
+  ped: PedestrianActor,
+  goalX: number,
+  goalZ: number,
+  staticBvh: StaticObstacleBVH,
+  footNav: FootNavGrid | null,
+  roadCostScale: number,
+  dt: number,
+): { dirX: number; dirZ: number; distToFinal: number } {
+  const fn = ped.footNav;
+  fn.repathTimer = Math.max(0, fn.repathTimer - dt);
+
+  const goalMoved = Math.hypot(fn.goalX - goalX, fn.goalZ - goalZ) > 2.2;
+  const movedSinceCheck = ped.pos.distanceTo(fn.lastPos);
+  if (movedSinceCheck < 0.14 * Math.max(0.016, dt)) {
+    fn.stuckTimer += dt;
+  } else {
+    fn.stuckTimer = Math.max(0, fn.stuckTimer - dt * 1.5);
+  }
+  fn.lastPos.copy(ped.pos);
+
+  if (
+    footNav &&
+    (fn.path.length === 0 || fn.idx >= fn.path.length || goalMoved || fn.repathTimer <= 0 || fn.stuckTimer > 1.35)
+  ) {
+    fn.goalX = goalX;
+    fn.goalZ = goalZ;
+    fn.path = footNav.findPath(ped.pos.x, ped.pos.z, goalX, goalZ, staticBvh, {
+      roadCostScale,
+      maxExpansions: 6500,
+    });
+    fn.idx = 0;
+    fn.repathTimer = fn.stuckTimer > 1.35 ? 0.55 : 2.1;
+    fn.stuckTimer = 0;
+  }
+
+  let tx = goalX;
+  let tz = goalZ;
+  while (fn.idx < fn.path.length) {
+    const wp = fn.path[fn.idx];
+    const dWp = Math.hypot(wp.x - ped.pos.x, wp.z - ped.pos.z);
+    if (dWp < 0.95 && fn.idx < fn.path.length - 1) {
+      fn.idx++;
+      continue;
+    }
+    tx = wp.x;
+    tz = wp.z;
+    break;
+  }
+
+  const dx = tx - ped.pos.x;
+  const dz = tz - ped.pos.z;
+  const len = Math.hypot(dx, dz);
+  const distToFinal = Math.hypot(goalX - ped.pos.x, goalZ - ped.pos.z);
+  if (len < 0.05) {
+    return { dirX: 0, dirZ: 0, distToFinal };
+  }
+  return { dirX: dx / len, dirZ: dz / len, distToFinal };
 }
 
 const PEDESTRIAN_GOAL_SPECS: PedestrianGoalSpec[] = [
@@ -578,26 +720,39 @@ const PEDESTRIAN_GOAL_SPECS: PedestrianGoalSpec[] = [
     execute: (ctx) => {
       const { ped, staticBvh, surfaceSource, dt } = ctx;
       ped.activeGoal = 'RAGDOLL_INCAPACITATED';
+      ped.sideQuest.kind = 'none';
       if (ped.ragdoll.active) {
         stepRagdollPhysics(ped.ragdoll, ped.pos, ped.rig, staticBvh, surfaceSource, dt);
       } else if (ped.dead) {
         ped.pos.y = getSurfaceHeight(ped.pos.x, ped.pos.z, surfaceSource) + 0.16;
         ped.rig.root.position.copy(ped.pos);
         ped.rig.root.rotation.set(Math.PI * 0.5, ped.yaw, 0);
-        applyRigidHumanoidPose(ped.rig, 'dead_flat', { snap: true });
+        stepHumanoidAnim(ped.rig, ped.anim, 'dead_flat', { snap: true, dt });
       }
       if (!ped.dead && ped.ragdoll.active) {
         ped.ragdoll.recoverTimer -= dt;
         if (ped.ragdoll.recoverTimer <= 0) {
+          const prevPitch = ped.rig.root.rotation.x || Math.PI * 0.44;
           ped.ragdoll.active = false;
           ped.jumpY = 0;
           ped.jumpVelY = 0;
+          ped.velX = 0;
+          ped.velZ = 0;
           ped.pos.y = getSurfaceHeight(ped.pos.x, ped.pos.z, surfaceSource);
-          ped.rig.root.rotation.set(0, ped.yaw, 0);
-          applyRigidHumanoidPose(ped.rig, 'idle', { snap: true });
+          ped.rig.root.position.copy(ped.pos);
+          ped.rig.root.rotation.set(prevPitch, ped.yaw, 0);
+          beginRagdollRecoveryAnim(ped.anim, prevPitch);
+          stepHumanoidAnim(ped.rig, ped.anim, 'ragdoll_recover', { dt });
         }
       }
-      return { handled: true, stopFrame: true, dirX: 0, dirZ: 0, speed: 0, goalId: 'RAGDOLL_INCAPACITATED' };
+      return {
+        handled: true,
+        stopFrame: true,
+        dirX: 0,
+        dirZ: 0,
+        speed: 0,
+        goalId: 'RAGDOLL_INCAPACITATED',
+      };
     },
   },
   {
@@ -651,6 +806,9 @@ const PEDESTRIAN_GOAL_SPECS: PedestrianGoalSpec[] = [
       const jumpThresholdTtc = params.jumpThresholdTtc ?? 0.95;
       const sprintSpeed = (params.sprintSpeed ?? 6.4) * (ped.injured ? 0.65 : 1.0);
       ped.panicTimer = Math.max(ped.panicTimer, 2.2);
+      if (ped.sideQuest.kind === 'chat_partner' || ped.sideQuest.kind === 'visit_poi' || ped.sideQuest.kind === 'rubberneck') {
+        ped.sideQuest.kind = 'none';
+      }
       if (evadeVec && evadeVec.bestTtc < jumpThresholdTtc && ped.jumpY <= 0.02) {
         ped.jumpVelY = 4.6;
       }
@@ -683,48 +841,417 @@ const PEDESTRIAN_GOAL_SPECS: PedestrianGoalSpec[] = [
       return Boolean(nearestThreat) || ped.panicTimer > 0;
     },
     execute: (ctx, params) => {
-      const { ped, nearestThreat } = ctx;
+      const { ped, nearestThreat, rng } = ctx;
       const fleeSpeed = (params.fleeSpeed ?? 5.2) * (ped.injured ? 0.58 : 1.0);
+      if (ped.sideQuest.kind !== 'panic_cower') {
+        ped.sideQuest.kind = 'none';
+      }
+
       if (nearestThreat) {
+        const dThreatSq = ped.pos.distanceToSquared(nearestThreat.pos);
+        // Very low-bravery peds occasionally freeze/cower briefly when gunfire erupts close by
+        if (
+          ped.traits.bravery < 0.24 &&
+          dThreatSq < 15 * 15 &&
+          ped.sideQuest.kind !== 'panic_cower' &&
+          ped.sideQuest.cooldown <= 0 &&
+          rng() < 0.08
+        ) {
+          ped.sideQuest.kind = 'panic_cower';
+          ped.sideQuest.timer = 1.6 + rng() * 1.4;
+          ped.sideQuest.cooldown = 9.0;
+          ped.sideQuest.label = 'Ducking from Gunfire';
+        }
+        if (ped.sideQuest.kind === 'panic_cower' && ped.sideQuest.timer > 0) {
+          return {
+            handled: true,
+            dirX: 0,
+            dirZ: 0,
+            speed: 0,
+            goalId: 'FLEE_THREAT',
+            animOverride: 'panic_cower',
+            lookYaw: Math.atan2(nearestThreat.pos.x - ped.pos.x, nearestThreat.pos.z - ped.pos.z),
+          };
+        }
+
         const dx = ped.pos.x - nearestThreat.pos.x;
         const dz = ped.pos.z - nearestThreat.pos.z;
         const d = Math.hypot(dx, dz) || 1;
+        const fleeDist = 28;
+        const goalX = ped.pos.x + (dx / d) * fleeDist;
+        const goalZ = ped.pos.z + (dz / d) * fleeDist;
         return {
           handled: true,
           dirX: dx / d,
           dirZ: dz / d,
           speed: fleeSpeed,
           goalId: 'FLEE_THREAT',
+          useNavPath: true,
+          navGoalX: goalX,
+          navGoalZ: goalZ,
+          roadCostScale: 0.35,
         };
       }
-      const hw = ped.loopRect ? ped.loopRect.halfW : ped.loopRadius;
-      const hd = ped.loopRect ? ped.loopRect.halfD : ped.loopRadius;
-      const cx = ped.loopRect ? ped.loopRect.cx : ped.blockCx;
-      const cz = ped.loopRect ? ped.loopRect.cz : ped.blockCz;
-      const corners = [
-        [cx - hw, cz - hd],
-        [cx + hw, cz - hd],
-        [cx + hw, cz + hd],
-        [cx - hw, cz + hd],
-      ];
-      const [tx, tz] = corners[ped.cornerIdx];
+
+      const [tx, tz] = getPedLoopCorner(ped);
       const dx = tx - ped.pos.x;
       const dz = tz - ped.pos.z;
-      const dist = Math.hypot(dx, dz);
-      let dirX = 0;
-      let dirZ = 0;
-      if (dist < 0.9) {
+      if (Math.hypot(dx, dz) < 1.2) {
         ped.cornerIdx = (ped.cornerIdx + (ped.dir === 1 ? 1 : 3)) % 4;
-      } else {
-        dirX = dx / dist;
-        dirZ = dz / dist;
       }
       return {
         handled: true,
-        dirX,
-        dirZ,
+        dirX: dx,
+        dirZ: dz,
         speed: fleeSpeed * 0.92,
         goalId: 'FLEE_THREAT',
+        useNavPath: true,
+        navGoalX: tx,
+        navGoalZ: tz,
+        roadCostScale: 0.7,
+      };
+    },
+  },
+  {
+    id: 'AID_INJURED',
+    predicate: (ctx, params) => {
+      const { ped, pedestrians, pedsById } = ctx;
+      if (ped.injured || ped.panicTimer > 0) return false;
+      if (ped.sideQuest.kind === 'aid_injured' && ped.sideQuest.targetEntityId) {
+        const curVictim = pedsById.get(ped.sideQuest.targetEntityId);
+        if (curVictim && !curVictim.dead && curVictim.injured && ped.sideQuest.timer > 0) {
+          ctx.hurtCandidate = curVictim;
+          return true;
+        }
+        ped.sideQuest.kind = 'none';
+      }
+      if (ped.traits.bravery < 0.25 && ped.traits.sociability < 0.4) return false;
+      if (ped.sideQuest.cooldown > 0 && ped.sideQuest.kind !== 'none') return false;
+
+      const rSq = (params.detectRadius ?? 18) ** 2;
+      let best: PedestrianActor | null = null;
+      let bestSq = rSq;
+      for (const other of pedestrians) {
+        if (other.id === ped.id || other.dead || !other.injured || other.ragdoll.active) continue;
+        const dSq = ped.pos.distanceToSquared(other.pos);
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          best = other;
+        }
+      }
+      if (best) {
+        ctx.hurtCandidate = best;
+        return true;
+      }
+      return false;
+    },
+    execute: (ctx, params) => {
+      const { ped, hurtCandidate, dt } = ctx;
+      const victim = hurtCandidate!;
+      if (ped.sideQuest.kind !== 'aid_injured' || ped.sideQuest.targetEntityId !== victim.id) {
+        ped.sideQuest.kind = 'aid_injured';
+        ped.sideQuest.targetEntityId = victim.id;
+        ped.sideQuest.timer = 11.0;
+        ped.sideQuest.arrived = false;
+        ped.sideQuest.label = `Aiding ${victim.id}`;
+      }
+      ped.sideQuest.targetPos.copy(victim.pos);
+      ped.sideQuest.lookPos.copy(victim.pos);
+
+      const d = ped.pos.distanceTo(victim.pos);
+      if (d <= 1.65) {
+        ped.sideQuest.arrived = true;
+        victim.hp = Math.min(victim.maxHp, victim.hp + 9.5 * dt);
+        victim.velX *= 0.6;
+        victim.velZ *= 0.6;
+        if (victim.hp >= victim.maxHp * 0.92) {
+          victim.injured = false;
+          ped.sideQuest.kind = 'none';
+          ped.sideQuest.cooldown = 12.0;
+        }
+        const lookYaw = Math.atan2(victim.pos.x - ped.pos.x, victim.pos.z - ped.pos.z);
+        return {
+          handled: true,
+          dirX: 0,
+          dirZ: 0,
+          speed: 0,
+          goalId: 'AID_INJURED',
+          lookYaw,
+          animOverride: ped.sideQuest.timer > 9.5 ? 'wave' : 'treat_injured',
+          ignorePartnerId: victim.id,
+        };
+      }
+
+      return {
+        handled: true,
+        dirX: victim.pos.x - ped.pos.x,
+        dirZ: victim.pos.z - ped.pos.z,
+        speed: params.speed ?? 3.1,
+        goalId: 'AID_INJURED',
+        useNavPath: true,
+        navGoalX: victim.pos.x,
+        navGoalZ: victim.pos.z,
+        roadCostScale: 0.75,
+        ignorePartnerId: victim.id,
+      };
+    },
+  },
+  {
+    id: 'RUBBERNECK_SCENE',
+    predicate: (ctx, params) => {
+      const { ped, persistentWrecks, units, crimes, footNav, rng } = ctx;
+      if (ped.injured || ped.panicTimer > 0) return false;
+      if (ped.sideQuest.kind === 'rubberneck') {
+        return ped.sideQuest.timer > 0;
+      }
+      if (ped.sideQuest.cooldown > 0 || ped.traits.curiosity < 0.42) return false;
+      if (ped.sideQuest.kind !== 'none' && ped.sideQuest.kind !== 'visit_poi') return false;
+
+      const r = params.detectRadius ?? 26;
+      const rSq = r * r;
+      let sceneX: number | null = null;
+      let sceneZ: number | null = null;
+      let sceneLabel = 'Watching Scene';
+
+      for (const w of persistentWrecks) {
+        const dSq = (w.x - ped.pos.x) ** 2 + (w.z - ped.pos.z) ** 2;
+        if (dSq < rSq && dSq > 9) {
+          sceneX = w.x;
+          sceneZ = w.z;
+          sceneLabel = 'Inspecting Wreckage';
+          break;
+        }
+      }
+      if (sceneX === null) {
+        for (const u of units) {
+          if (!u.lightsActive || Math.abs(u.speed) > 1.8 || u.status === UnitStatus.AtStation) continue;
+          const dSq = u.pos.distanceToSquared(ped.pos);
+          if (dSq < rSq && dSq > 16) {
+            sceneX = u.pos.x;
+            sceneZ = u.pos.z;
+            sceneLabel = `Watching ${u.callsign}`;
+            break;
+          }
+        }
+      }
+      if (sceneX === null) {
+        for (const cr of crimes) {
+          if (cr.inVehiclePursuit || cr.elapsedSec < 5) continue;
+          const dSq = cr.pos.distanceToSquared(ped.pos);
+          if (dSq < rSq && dSq > 25) {
+            sceneX = cr.pos.x;
+            sceneZ = cr.pos.z;
+            sceneLabel = `Observing Case #${cr.caseNumber}`;
+            break;
+          }
+        }
+      }
+
+      if (sceneX === null || sceneZ === null) return false;
+      if (rng() > 0.25) return false;
+
+      const viewDist = params.viewDist ?? 8.5;
+      const dx = ped.pos.x - sceneX;
+      const dz = ped.pos.z - sceneZ;
+      const d = Math.hypot(dx, dz) || 1;
+      const rawX = sceneX + (dx / d) * viewDist;
+      const rawZ = sceneZ + (dz / d) * viewDist;
+      const spot = footNav?.findNearestWalkablePos(rawX, rawZ, 5) ?? new THREE.Vector3(rawX, 0, rawZ);
+
+      ped.sideQuest.kind = 'rubberneck';
+      ped.sideQuest.targetPos.copy(spot);
+      ped.sideQuest.lookPos.set(sceneX, 0, sceneZ);
+      ped.sideQuest.timer = (params.duration ?? 7.5) * (0.8 + rng() * 0.5);
+      ped.sideQuest.maxTimer = ped.sideQuest.timer;
+      ped.sideQuest.arrived = false;
+      ped.sideQuest.label = sceneLabel;
+      return true;
+    },
+    execute: (ctx) => {
+      const { ped } = ctx;
+      const d = Math.hypot(ped.sideQuest.targetPos.x - ped.pos.x, ped.sideQuest.targetPos.z - ped.pos.z);
+      if (d <= 1.35 || ped.sideQuest.arrived) {
+        ped.sideQuest.arrived = true;
+        const lookYaw = Math.atan2(
+          ped.sideQuest.lookPos.x - ped.pos.x,
+          ped.sideQuest.lookPos.z - ped.pos.z,
+        );
+        return {
+          handled: true,
+          dirX: 0,
+          dirZ: 0,
+          speed: 0,
+          goalId: 'RUBBERNECK_SCENE',
+          lookYaw,
+          animOverride: ped.traits.curiosity > 0.72 ? 'inspect_notepad' : 'idle_look',
+        };
+      }
+      return {
+        handled: true,
+        dirX: ped.sideQuest.targetPos.x - ped.pos.x,
+        dirZ: ped.sideQuest.targetPos.z - ped.pos.z,
+        speed: 2.15,
+        goalId: 'RUBBERNECK_SCENE',
+        useNavPath: true,
+        navGoalX: ped.sideQuest.targetPos.x,
+        navGoalZ: ped.sideQuest.targetPos.z,
+        roadCostScale: 1.0,
+      };
+    },
+  },
+  {
+    id: 'CHAT_PARTNER',
+    predicate: (ctx, params) => {
+      const { ped, pedestrians, pedsById, rng } = ctx;
+      if (ped.injured || ped.panicTimer > 0) return false;
+      if (ped.sideQuest.kind === 'chat_partner') {
+        const partner = ped.sideQuest.targetEntityId
+          ? pedsById.get(ped.sideQuest.targetEntityId)
+          : undefined;
+        if (
+          partner &&
+          !partner.dead &&
+          partner.panicTimer <= 0 &&
+          partner.sideQuest.kind === 'chat_partner' &&
+          ped.sideQuest.timer > 0 &&
+          ped.pos.distanceToSquared(partner.pos) < 36
+        ) {
+          return true;
+        }
+        ped.sideQuest.kind = 'none';
+        ped.sideQuest.targetEntityId = null;
+        return false;
+      }
+
+      if (ped.sideQuest.cooldown > 0 || ped.traits.sociability < 0.45) return false;
+      if (ped.sideQuest.kind !== 'none' && ped.sideQuest.kind !== 'visit_poi') return false;
+      if (rng() > 0.14) return false;
+
+      const rSq = (params.radius ?? 3.6) ** 2;
+      for (const other of pedestrians) {
+        if (other.id === ped.id || other.dead || other.injured || other.panicTimer > 0) continue;
+        if (other.sideQuest.cooldown > 0 || other.traits.sociability < 0.35) continue;
+        if (other.sideQuest.kind !== 'none' && other.sideQuest.kind !== 'visit_poi') continue;
+        if (ped.pos.distanceToSquared(other.pos) < rSq) {
+          const dur = (params.duration ?? 6.0) * (0.75 + rng() * 0.55);
+          ped.sideQuest.kind = 'chat_partner';
+          ped.sideQuest.targetEntityId = other.id;
+          ped.sideQuest.timer = dur;
+          ped.sideQuest.maxTimer = dur;
+          ped.sideQuest.label = `Chatting with ${other.id}`;
+
+          other.sideQuest.kind = 'chat_partner';
+          other.sideQuest.targetEntityId = ped.id;
+          other.sideQuest.timer = dur;
+          other.sideQuest.maxTimer = dur;
+          other.sideQuest.label = `Chatting with ${ped.id}`;
+          return true;
+        }
+      }
+      return false;
+    },
+    execute: (ctx) => {
+      const { ped, pedsById } = ctx;
+      const partner = ped.sideQuest.targetEntityId
+        ? pedsById.get(ped.sideQuest.targetEntityId)
+        : undefined;
+      if (!partner) {
+        ped.sideQuest.kind = 'none';
+        return { handled: false, dirX: 0, dirZ: 0, speed: 0, goalId: 'SIDEWALK_STROLL' };
+      }
+      const dx = partner.pos.x - ped.pos.x;
+      const dz = partner.pos.z - ped.pos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const lookYaw = Math.atan2(dx, dz);
+
+      if (d > 1.75) {
+        return {
+          handled: true,
+          dirX: dx / d,
+          dirZ: dz / d,
+          speed: 1.5,
+          goalId: 'CHAT_PARTNER',
+          ignorePartnerId: partner.id,
+        };
+      }
+      const isSpeaker =
+        Math.floor((ped.sideQuest.timer * 1.1 + (ped.id < partner.id ? 0 : 1))) % 2 === 0;
+      return {
+        handled: true,
+        dirX: 0,
+        dirZ: 0,
+        speed: 0,
+        goalId: 'CHAT_PARTNER',
+        lookYaw,
+        animOverride: isSpeaker ? 'talk_gesture' : 'idle_look',
+        ignorePartnerId: partner.id,
+      };
+    },
+  },
+  {
+    id: 'VISIT_POI',
+    predicate: (ctx, params) => {
+      const { ped, footNav, rng } = ctx;
+      if (ped.injured || !footNav || footNav.pois.length === 0) return false;
+      if (ped.sideQuest.kind === 'visit_poi') {
+        return ped.sideQuest.timer > 0;
+      }
+      if (ped.sideQuest.cooldown > 0 || ped.sideQuest.kind !== 'none') return false;
+      const chance = params.chance ?? 0.42;
+      if (rng() > chance * 0.08) return false;
+
+      // Pick a reasonably close or district POI
+      let pick = footNav.pois[Math.floor(rng() * footNav.pois.length)];
+      const nearby = footNav.pois.filter(
+        (p) => (p.x - ped.pos.x) ** 2 + (p.z - ped.pos.z) ** 2 < 95 * 95,
+      );
+      if (nearby.length > 0) {
+        pick = nearby[Math.floor(rng() * nearby.length)];
+      }
+      ped.sideQuest.kind = 'visit_poi';
+      ped.sideQuest.targetPos.set(pick.x, 0, pick.z);
+      ped.sideQuest.lookPos.set(pick.lookX, 0, pick.lookZ);
+      ped.sideQuest.targetEntityId = pick.id;
+      ped.sideQuest.timer = 26.0;
+      ped.sideQuest.arrived = false;
+      ped.sideQuest.label = pick.label;
+      return true;
+    },
+    execute: (ctx, params) => {
+      const { ped } = ctx;
+      const dist = Math.hypot(
+        ped.sideQuest.targetPos.x - ped.pos.x,
+        ped.sideQuest.targetPos.z - ped.pos.z,
+      );
+      if (dist <= 1.25 || ped.sideQuest.arrived) {
+        if (!ped.sideQuest.arrived) {
+          ped.sideQuest.arrived = true;
+          ped.sideQuest.timer = Math.min(ped.sideQuest.timer, 4.2);
+        }
+        const lookYaw = Math.atan2(
+          ped.sideQuest.lookPos.x - ped.pos.x,
+          ped.sideQuest.lookPos.z - ped.pos.z,
+        );
+        return {
+          handled: true,
+          dirX: 0,
+          dirZ: 0,
+          speed: 0,
+          goalId: 'VISIT_POI',
+          lookYaw,
+          animOverride: 'idle_look',
+        };
+      }
+      return {
+        handled: true,
+        dirX: ped.sideQuest.targetPos.x - ped.pos.x,
+        dirZ: ped.sideQuest.targetPos.z - ped.pos.z,
+        speed: params.walkSpeed ?? 1.85,
+        goalId: 'VISIT_POI',
+        useNavPath: true,
+        navGoalX: ped.sideQuest.targetPos.x,
+        navGoalZ: ped.sideQuest.targetPos.z,
+        roadCostScale: 1.0,
       };
     },
   },
@@ -734,35 +1261,24 @@ const PEDESTRIAN_GOAL_SPECS: PedestrianGoalSpec[] = [
     execute: (ctx, params) => {
       const { ped } = ctx;
       const walkSpeed = (params.walkSpeed ?? 1.8) * (ped.injured ? 0.52 : 1.0);
-      const hw = ped.loopRect ? ped.loopRect.halfW : ped.loopRadius;
-      const hd = ped.loopRect ? ped.loopRect.halfD : ped.loopRadius;
-      const cx = ped.loopRect ? ped.loopRect.cx : ped.blockCx;
-      const cz = ped.loopRect ? ped.loopRect.cz : ped.blockCz;
-
-      const corners = [
-        [cx - hw, cz - hd],
-        [cx + hw, cz - hd],
-        [cx + hw, cz + hd],
-        [cx - hw, cz + hd],
-      ];
-      const [tx, tz] = corners[ped.cornerIdx];
+      const [tx, tz] = getPedLoopCorner(ped);
       const dx = tx - ped.pos.x;
       const dz = tz - ped.pos.z;
       const dist = Math.hypot(dx, dz);
-      let dirX = 0;
-      let dirZ = 0;
-      if (dist < 0.85) {
+      if (dist < 1.15) {
         ped.cornerIdx = (ped.cornerIdx + (ped.dir === 1 ? 1 : 3)) % 4;
-      } else {
-        dirX = dx / dist;
-        dirZ = dz / dist;
       }
+      const [nextTx, nextTz] = getPedLoopCorner(ped);
       return {
         handled: true,
-        dirX,
-        dirZ,
+        dirX: nextTx - ped.pos.x,
+        dirZ: nextTz - ped.pos.z,
         speed: walkSpeed,
         goalId: 'SIDEWALK_STROLL',
+        useNavPath: true,
+        navGoalX: nextTx,
+        navGoalZ: nextTz,
+        roadCostScale: 1.0,
       };
     },
   },
@@ -779,14 +1295,58 @@ export function updatePedestrians(
   surfaceSource: CustomMapAsset | WorldConfig,
   config: EngineConfigAsset | null,
   dt: number,
+  footNav: FootNavGrid | null = null,
+  crimes: ActiveCrime[] = [],
+  units: PoliceUnit[] = [],
+  persistentWrecks: PersistentWreck[] = [],
+  rng: () => number = Math.random,
+  _simTime = 0,
 ): void {
   const rules = [...(config?.aiGoals?.pedestrian ?? DEFAULT_PEDESTRIAN_GOALS)]
     .filter((r) => r.enabled !== false)
     .sort((a, b) => b.priority - a.priority);
 
+  const avoidRule = rules.find((r) => r.id === 'AVOID_OBSTACLE');
+  const pedsById = new Map<string, PedestrianActor>();
+  const humanProxies: FootSteeringHumanProxy[] = [];
+
+  for (let i = 0; i < pedestrians.length; i++) {
+    const p = pedestrians[i];
+    pedsById.set(p.id, p);
+    if (!p.dead) {
+      humanProxies.push({ id: p.id, x: p.pos.x, z: p.pos.z });
+    }
+  }
+  for (let i = 0; i < officers.length; i++) {
+    const o = officers[i];
+    if (o.boardingState === 'dismounted' && o.hp > 0) {
+      humanProxies.push({ id: o.id, x: o.pos.x, z: o.pos.z });
+    }
+  }
+  for (let i = 0; i < assailants.length; i++) {
+    const a = assailants[i];
+    if (a.alive && !a.inVehicle) {
+      humanProxies.push({ id: a.id, x: a.pos.x, z: a.pos.z });
+    }
+  }
+
   for (let pIdx = 0; pIdx < pedestrians.length; pIdx++) {
     const ped = pedestrians[pIdx];
     if (ped.panicTimer > 0) ped.panicTimer = Math.max(0, ped.panicTimer - dt);
+    if (ped.goalHoldTimer > 0) ped.goalHoldTimer = Math.max(0, ped.goalHoldTimer - dt);
+    if (ped.sideQuest.cooldown > 0) {
+      ped.sideQuest.cooldown = Math.max(0, ped.sideQuest.cooldown - dt);
+    }
+    if (ped.sideQuest.kind !== 'none') {
+      ped.sideQuest.timer -= dt;
+      if (ped.sideQuest.timer <= 0) {
+        ped.sideQuest.kind = 'none';
+        ped.sideQuest.targetEntityId = null;
+        ped.sideQuest.arrived = false;
+        ped.sideQuest.cooldown = 4.0 + rng() * 6.0;
+        ped.sideQuest.label = '';
+      }
+    }
 
     // Step vertical jump / dive physics arc if airborne
     if (ped.jumpY > 0 || ped.jumpVelY > 0) {
@@ -805,13 +1365,21 @@ export function updatePedestrians(
 
     const evalCtx: PedGoalEvalContext = {
       ped,
+      pedsById,
+      pedestrians,
       allVehicles,
       assailants,
+      crimes,
+      units,
+      persistentWrecks,
       staticBvh,
       surfaceSource,
+      footNav,
+      rng,
       dt,
       nearestThreat: null,
       evadeVec: null,
+      hurtCandidate: null,
     };
 
     // Test enabled goal predicates in priority order; guaranteed fallback to SIDEWALK_STROLL
@@ -831,93 +1399,59 @@ export function updatePedestrians(
     if (action.stopFrame || ped.dead || ped.ragdoll.active) continue;
 
     ped.activeGoal = action.goalId;
+
     let chosenDirX = action.dirX;
     let chosenDirZ = action.dirZ;
-    const chosenSpeed = action.speed;
+    let chosenSpeed = action.speed;
 
-    // Apply AVOID_OBSTACLE separation + static wall steering if goal rule enabled
-    const avoidRule = rules.find((r) => r.id === 'AVOID_OBSTACLE');
-    if (avoidRule && chosenSpeed > 0.05) {
-      const crowdR = avoidRule.params?.crowdRadius ?? 1.65;
-      const crowdRSq = crowdR * crowdR;
-      const lookahead = avoidRule.params?.lookahead ?? 2.4;
-      let repelX = 0;
-      let repelZ = 0;
+    if (action.useNavPath && action.navGoalX !== undefined && action.navGoalZ !== undefined && chosenSpeed > 0.05) {
+      const navStep = stepPedFootNavGoal(
+        ped,
+        action.navGoalX,
+        action.navGoalZ,
+        staticBvh,
+        footNav,
+        action.roadCostScale ?? 1.0,
+        dt,
+      );
+      chosenDirX = navStep.dirX;
+      chosenDirZ = navStep.dirZ;
+    }
 
-      for (let j = 0; j < pedestrians.length; j++) {
-        if (j === pIdx) continue;
-        const other = pedestrians[j];
-        if (other.dead) continue;
-        const dx = ped.pos.x - other.pos.x;
-        const dz = ped.pos.z - other.pos.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq > 0.001 && dSq < crowdRSq) {
-          const d = Math.sqrt(dSq);
-          const w = (crowdR - d) / crowdR;
-          repelX += (dx / d) * w * 1.45;
-          repelZ += (dz / d) * w * 1.45;
-        }
-      }
-      for (let o = 0; o < officers.length; o++) {
-        const off = officers[o];
-        if (off.boardingState !== 'dismounted' || off.hp <= 0) continue;
-        const dx = ped.pos.x - off.pos.x;
-        const dz = ped.pos.z - off.pos.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq > 0.001 && dSq < crowdRSq * 1.2) {
-          const d = Math.sqrt(dSq);
-          repelX += (dx / d) * 1.6;
-          repelZ += (dz / d) * 1.6;
-        }
-      }
-      for (let a = 0; a < assailants.length; a++) {
-        const as = assailants[a];
-        if (!as.alive || as.inVehicle) continue;
-        const dx = ped.pos.x - as.pos.x;
-        const dz = ped.pos.z - as.pos.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq > 0.001 && dSq < crowdRSq * 1.2) {
-          const d = Math.sqrt(dSq);
-          repelX += (dx / d) * 1.6;
-          repelZ += (dz / d) * 1.6;
-        }
-      }
+    if (ped.anim.recoverBlend > 0.25) {
+      chosenSpeed *= 0.22;
+    }
 
-      if (chosenDirX !== 0 || chosenDirZ !== 0) {
-        const ray = staticBvh.raycastSegment(
-          ped.pos.x,
-          ped.pos.z,
-          ped.pos.x + chosenDirX * lookahead,
-          ped.pos.z + chosenDirZ * lookahead,
-        );
-        if (!ray.clear) {
-          // Steer tangentially with persistent side hysteresis to avoid zig-zag snapping
-          const tangX = -ray.normalZ;
-          const tangZ = ray.normalX;
-          if (!ped.avoidSideSign || (ped.avoidSideTimer ?? 0) <= 0) {
-            ped.avoidSideSign = tangX * chosenDirX + tangZ * chosenDirZ >= 0 ? 1 : -1;
-          }
-          ped.avoidSideTimer = 1.25;
-          const sign = ped.avoidSideSign;
-          repelX += tangX * sign * 1.55 + ray.normalX * 0.75;
-          repelZ += tangZ * sign * 1.55 + ray.normalZ * 0.75;
-          if (ped.activeGoal === 'SIDEWALK_STROLL') {
-            ped.activeGoal = 'AVOID_OBSTACLE';
-          }
+    if (avoidRule && chosenSpeed > 0.05 && (chosenDirX !== 0 || chosenDirZ !== 0)) {
+      const steer = computeFootSteeringAndAvoidance({
+        selfId: ped.id,
+        pos: ped.pos,
+        desiredDirX: chosenDirX,
+        desiredDirZ: chosenDirZ,
+        speed: chosenSpeed,
+        radius: 0.42,
+        lookahead: avoidRule.params?.lookahead ?? 2.4,
+        staticBvh,
+        vehicles: allVehicles,
+        humans: humanProxies,
+        ignorePartnerId: action.ignorePartnerId,
+        prevSideSign: ped.avoidSideSign,
+      });
+      chosenDirX = steer.dirX;
+      chosenDirZ = steer.dirZ;
+      chosenSpeed *= steer.speedScale;
+      if (steer.avoided) {
+        ped.avoidSideSign = steer.chosenSideSign;
+        ped.avoidSideTimer = 1.1;
+        if (ped.activeGoal === 'SIDEWALK_STROLL') {
+          ped.activeGoal = 'AVOID_OBSTACLE';
         }
-      }
-
-      if (Math.abs(repelX) > 0.1 || Math.abs(repelZ) > 0.1) {
-        chosenDirX += repelX;
-        chosenDirZ += repelZ;
-        const len = Math.hypot(chosenDirX, chosenDirZ) || 1;
-        chosenDirX /= len;
-        chosenDirZ /= len;
       }
     }
 
-    const targetVx = chosenSpeed > 0.05 && (chosenDirX !== 0 || chosenDirZ !== 0) ? chosenDirX * chosenSpeed : 0;
-    const targetVz = chosenSpeed > 0.05 && (chosenDirX !== 0 || chosenDirZ !== 0) ? chosenDirZ * chosenSpeed : 0;
+    const dLen = Math.hypot(chosenDirX, chosenDirZ);
+    const targetVx = chosenSpeed > 0.05 && dLen > 1e-4 ? (chosenDirX / dLen) * chosenSpeed : 0;
+    const targetVz = chosenSpeed > 0.05 && dLen > 1e-4 ? (chosenDirZ / dLen) * chosenSpeed : 0;
 
     // Velocity & rotational inertia so pedestrians accelerate, corner, and settle naturally
     const velLambda = ped.panicTimer > 0 ? 11.0 : 8.5;
@@ -935,20 +1469,53 @@ export function updatePedestrians(
       );
       ped.pos.x += ped.velX * dt;
       ped.pos.z += ped.velZ * dt;
-      staticBvh.resolveCircle(ped.pos, 0.42);
+      resolveHumanoidWithVehiclesAndEnv(ped.pos, 0.42, staticBvh, allVehicles);
       ped.walkPhase += dt * (actualSpeed * 4.1);
 
-      const poseMode =
-        ped.jumpY > 0.05 ? 'jump' : actualSpeed > 3.6 ? 'run' : 'walk';
-      applyRigidHumanoidPose(ped.rig, poseMode, { phase: ped.walkPhase, dt });
+      const poseMode: HumanoidAnimMode =
+        ped.anim.recoverBlend > 0.25
+          ? 'ragdoll_recover'
+          : ped.jumpY > 0.05
+          ? 'jump'
+          : actualSpeed > 5.0
+          ? 'sprint'
+          : actualSpeed > 3.2
+          ? 'run'
+          : 'walk';
+      stepHumanoidAnim(ped.rig, ped.anim, poseMode, {
+        phase: ped.walkPhase,
+        upperMode: action.upperMode ?? null,
+        upperWeight: action.upperWeight,
+        dt,
+      });
     } else {
       ped.velX = 0;
       ped.velZ = 0;
-      applyRigidHumanoidPose(ped.rig, 'idle', { dt });
+      resolveHumanoidWithVehiclesAndEnv(ped.pos, 0.42, staticBvh, allVehicles);
+      if (action.lookYaw !== undefined) {
+        const yawDiff = normalizeAngle(action.lookYaw - ped.yaw);
+        const maxStep = 5.0 * dt;
+        ped.yaw = normalizeAngle(
+          ped.yaw + THREE.MathUtils.clamp(yawDiff, -maxStep, maxStep),
+        );
+      }
+      const idlePose: HumanoidAnimMode =
+        ped.anim.recoverBlend > 0.25
+          ? 'ragdoll_recover'
+          : action.animOverride ?? 'idle';
+      stepHumanoidAnim(ped.rig, ped.anim, idlePose, {
+        upperMode: action.upperMode ?? null,
+        upperWeight: action.upperWeight,
+        dt,
+      });
     }
 
     ped.pos.y = getSurfaceHeight(ped.pos.x, ped.pos.z, surfaceSource) + ped.jumpY;
     ped.rig.root.position.copy(ped.pos);
-    ped.rig.root.rotation.set(0, ped.yaw, 0);
+    if (ped.anim.recoverBlend <= 0) {
+      ped.rig.root.rotation.set(0, ped.yaw, 0);
+    } else {
+      ped.rig.root.rotation.y = ped.yaw;
+    }
   }
 }

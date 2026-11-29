@@ -43,7 +43,7 @@
       { "id": "RESPOND_TO_CALL", "label": "Code-3 Respond to Scene", "enabled": true, "priority": 65, "params": { "approachDist": 16.0 } },
       { "id": "BOARD_CRUISER", "label": "Board Vehicle After Scene", "enabled": true, "priority": 50 },
       { "id": "MANUAL_FOOT_PATROL", "label": "Free-Roam Patrol / Combat", "enabled": true, "priority": 40 },
-      { "id": "PATROL_STREETS", "label": "Aimless Street Patrol", "enabled": true, "priority": 25, "params": { "patrolDuration": 36.0, "cruiseSpeed": 10.5, "maxRadiusFromPrecinct": 125.0, "maxPatrolCars": 2 } },
+      { "id": "PATROL_STREETS", "label": "Aimless Street Patrol", "enabled": true, "priority": 25, "params": { "patrolDuration": 36.0, "cruiseSpeed": 10.5, "maxRadiusFromPrecinct": 125.0, "maxPatrolCars": 2, "sceneSecureSec": 5.5, "footBeatChance": 0.045 } },
       { "id": "RETURN_TO_PRECINCT", "label": "RTB & Park in Station Bay", "enabled": true, "priority": 20 },
       { "id": "PARKED_STANDBY", "label": "Standby at Precinct", "enabled": true, "priority": 10 }
     ],
@@ -51,7 +51,11 @@
       { "id": "RAGDOLL_INCAPACITATED", "label": "Ragdoll / Downed", "enabled": true, "priority": 100 },
       { "id": "EVADE_VEHICLE", "label": "Dodge & Dive Approaching Vehicle", "enabled": true, "priority": 90, "params": { "ttcHorizon": 1.85, "detectRadius": 22.0, "sprintSpeed": 6.4, "jumpThresholdTtc": 0.95 } },
       { "id": "FLEE_THREAT", "label": "Flee Active Shootout", "enabled": true, "priority": 75, "params": { "fleeRadius": 34.0, "fleeSpeed": 5.2 } },
-      { "id": "AVOID_OBSTACLE", "label": "Avoid Pedestrians & Obstacles", "enabled": true, "priority": 55, "params": { "crowdRadius": 1.65, "lookahead": 2.4 } },
+      { "id": "AID_INJURED", "label": "Check & Aid Injured Civilian", "enabled": true, "priority": 62, "params": { "detectRadius": 18.0, "walkSpeed": 2.8 } },
+      { "id": "RUBBERNECK_SCENE", "label": "Observe Wreck or Crime Scene", "enabled": true, "priority": 52, "params": { "detectRadius": 24.0, "walkSpeed": 2.1, "chance": 0.55 } },
+      { "id": "AVOID_OBSTACLE", "label": "Avoid Pedestrians & Obstacles", "enabled": true, "priority": 45, "params": { "crowdRadius": 1.75, "lookahead": 2.6 } },
+      { "id": "CHAT_PARTNER", "label": "Stop & Chat with Bystander", "enabled": true, "priority": 35, "params": { "detectRadius": 6.5, "walkSpeed": 1.65, "chance": 0.32 } },
+      { "id": "VISIT_POI", "label": "Visit Storefront / Fountain / Plaza", "enabled": true, "priority": 26, "params": { "walkSpeed": 1.85, "chance": 0.42 } },
       { "id": "SIDEWALK_STROLL", "label": "Normal Sidewalk Patrol", "enabled": true, "priority": 20, "params": { "walkSpeed": 1.8 } }
     ]
   },

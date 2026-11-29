@@ -25,6 +25,7 @@ import { promoteCivilianToPursuit, spawnCrime, updateCrimes } from './crimeSyste
 import { AIDebugVisualizer } from './debugVisualizer';
 import { DevEditorController, DevEditorState } from './devEditorController';
 import { eventBindingStore, playBoundAudioEvent } from './eventBindings';
+import { FootNavGrid } from './footNav';
 import { keybindStore } from './keybinds';
 import { assetIdToLightbarMode, lightbarModeToAssetId } from './lightbarSystem';
 import { updateNailMats } from './nailMatSystem';
@@ -43,6 +44,11 @@ import {
   ActiveCrime,
   AssailantActor,
   CivilianVehicle,
+  createActorTraits,
+  createFootNavState,
+  createHumanoidAnimState,
+  createOfficerSideQuestState,
+  createPedSideQuestState,
   NailMatActor,
   OfficerActor,
   PedestrianActor,
@@ -159,6 +165,7 @@ export class PoliceSimEngine {
 
   private staticBvh = new StaticObstacleBVH();
   private roadGraph: TownRoadGraph | null = null;
+  private footNav: FootNavGrid | null = null;
   private simRng = mulberry32(20261116);
 
   private vfx: SimVfxManager;
@@ -404,6 +411,7 @@ export class PoliceSimEngine {
     this.civilianCars = [];
     this.pedestrians = [];
     this.clickables = [];
+    this.footNav = null;
     this.crimeCheckAccum = 0;
     this.crimeCooldownTimer = 0;
     this.initialCrimeTriggered = false;
@@ -574,6 +582,13 @@ export class PoliceSimEngine {
       this.recordAssetIssue,
     );
     this.staticBvh.build(this.envHandles.obstacles);
+    const doorSpec = getPrecinctDoorPos(assets.map, config);
+    this.footNav = new FootNavGrid(
+      assets.map,
+      this.roadGraph,
+      this.envHandles.obstacles,
+      doorSpec,
+    );
 
     const spawned = spawnPoliceUnits(
       this.hierarchy,
@@ -1291,7 +1306,9 @@ export class PoliceSimEngine {
         pedestrians: this.pedestrians,
         allVehicles,
         roadGraph,
+        footNav: this.footNav,
         staticBvh: this.staticBvh,
+        persistentWrecks: this.persistentWrecks,
         config,
         map,
         lightbars: this.assets?.lightbars,
@@ -1337,6 +1354,9 @@ export class PoliceSimEngine {
           this.pedestrians,
           this.audio,
           dt,
+          undefined,
+          this.footNav,
+          allVehicles,
         );
       } else {
         this.combat.updateOfficerFreeRoam(
@@ -1345,6 +1365,8 @@ export class PoliceSimEngine {
           null,
           this.staticBvh,
           dt,
+          this.footNav,
+          allVehicles,
         );
       }
     }
@@ -1360,6 +1382,8 @@ export class PoliceSimEngine {
         this.audio,
         this.simTime,
         dt,
+        this.footNav,
+        allVehicles,
       );
     }
 
@@ -1397,6 +1421,7 @@ export class PoliceSimEngine {
         persistentCorpses: this.persistentCorpses,
         hierarchy: this.hierarchy,
         roadGraph,
+        footNav: this.footNav,
         staticBvh: this.staticBvh,
         config,
         map,
@@ -1500,6 +1525,12 @@ export class PoliceSimEngine {
       map ?? config.world,
       config,
       dt,
+      this.footNav,
+      this.crimes,
+      this.units,
+      this.persistentWrecks,
+      this.simRng,
+      this.simTime,
     );
     this.combat.updateTracers(
       this.crimes,
@@ -1547,6 +1578,7 @@ export class PoliceSimEngine {
     this.cameraController.update(rawDt, selectedUnit, officersById);
     this.aiDebugVisualizer.update(this.aiDebugFlags, {
       units: this.units,
+      officers: this.officers,
       civilianCars: this.civilianCars,
       crimes: this.crimes,
       assailantsById,
@@ -2238,6 +2270,7 @@ export class PoliceSimEngine {
     this.aiDebugFlags = { ...this.aiDebugFlags, ...patch };
     this.aiDebugVisualizer.update(this.aiDebugFlags, {
       units: this.units,
+      officers: this.officers,
       civilianCars: this.civilianCars,
       crimes: this.crimes,
       assailantsById: this.getAssailantsById(),
@@ -2302,7 +2335,7 @@ export class PoliceSimEngine {
             ? 'Incapacitated'
             : off.boardingState === 'seated'
             ? `Seated (${off.occupiedUnitId ?? 'unit'})`
-            : `${off.weaponKind.toUpperCase()} • ${off.cowardiceState}`,
+            : off.sideQuest.label || `${off.activeGoal} • ${off.cowardiceState}`,
         x: Math.round(off.pos.x * 100) / 100,
         y: Math.round(off.pos.y * 100) / 100,
         z: Math.round(off.pos.z * 100) / 100,
@@ -2366,7 +2399,7 @@ export class PoliceSimEngine {
           ? 'Deceased'
           : p.injured
           ? 'Injured'
-          : `${p.activeGoal.replace(/_/g, ' ')}`,
+          : p.sideQuest.label || `${p.activeGoal.replace(/_/g, ' ')}`,
         x: Math.round(p.pos.x * 100) / 100,
         y: Math.round(p.pos.y * 100) / 100,
         z: Math.round(p.pos.z * 100) / 100,
@@ -2589,6 +2622,14 @@ export class PoliceSimEngine {
         mountPhase: 'walk',
         boardTimer: 0,
         locationState: 'field',
+        anim: createHumanoidAnimState(),
+        footNav: createFootNavState(spawnPos),
+        traits: createActorTraits(this.simRng, isHeavy),
+        sideQuest: createOfficerSideQuestState(spawnPos),
+        activeGoal: 'FREE_ROAM',
+        goalHoldTimer: 0,
+        velX: 0,
+        velZ: 0,
       };
       this.officers.push(officer);
       this.emitSnapshot();
@@ -2638,6 +2679,11 @@ export class PoliceSimEngine {
         muzzleTimer: 0,
         roamTarget: null,
         roamTimer: 0,
+        anim: createHumanoidAnimState(),
+        footNav: createFootNavState(spawnPos),
+        traits: createActorTraits(this.simRng, weaponKind === 'rifle'),
+        velX: 0,
+        velZ: 0,
       };
       this.assailants.push(assailant);
       this.emitSnapshot();
@@ -2688,6 +2734,11 @@ export class PoliceSimEngine {
         injured: false,
         dead: false,
         ragdoll: createRagdollState(),
+        anim: createHumanoidAnimState(),
+        footNav: createFootNavState(spawnPos),
+        traits: createActorTraits(this.simRng, false),
+        sideQuest: createPedSideQuestState(spawnPos),
+        goalHoldTimer: 0,
       });
       this.emitSnapshot();
       return this.getWorldEntitiesSnapshot().find((e) => e.id === pid) ?? null;
@@ -2869,6 +2920,10 @@ export class PoliceSimEngine {
       patrolTargetNodeId: null,
       stalledGoalTimer: 0,
       bayApproachTimer: 0,
+      goalHoldTimer: 0,
+      patrolPauseTimer: 0,
+      sceneSecureTimer: 0,
+      bayBlockedTimer: 0,
     };
 
     const crewCount = Math.min(2, Math.max(1, seats.length || 2));
@@ -2920,6 +2975,14 @@ export class PoliceSimEngine {
         mountPhase: 'walk',
         boardTimer: 0,
         locationState: 'field',
+        anim: createHumanoidAnimState(),
+        footNav: createFootNavState(spawnPos),
+        traits: createActorTraits(this.simRng, isHeavy),
+        sideQuest: createOfficerSideQuestState(spawnPos),
+        activeGoal: 'FREE_ROAM',
+        goalHoldTimer: 0,
+        velX: 0,
+        velZ: 0,
       };
       this.officers.push(officer);
       unit.officerRefs.push(offId);
@@ -3241,6 +3304,7 @@ export class PoliceSimEngine {
         ped.dead = false;
         ped.injured = false;
         ped.ragdoll.active = false;
+        ped.anim.recoverBlend = 0;
         ped.rig.root.rotation.set(0, ped.yaw, 0);
       }
       this.emitSnapshot();

@@ -15,6 +15,7 @@ import {
   computeAvoidanceSteerAndSpeed,
   updateImpatienceAndReverse,
 } from './drivingAvoidance';
+import { FootNavGrid } from './footNav';
 import { isPointNearArmedNailMat } from './nailMatSystem';
 import { dismountUnit, dispatchNearestUnit } from './policeUnitSystem';
 import { getSurfaceHeight, TownRoadGraph, WorldConfig } from './roadGraph';
@@ -23,6 +24,9 @@ import {
   ActiveCrime,
   AssailantActor,
   CivilianVehicle,
+  createActorTraits,
+  createFootNavState,
+  createHumanoidAnimState,
   NailMatActor,
   OfficerActor,
   PedestrianActor,
@@ -388,12 +392,18 @@ export function spawnCrime(params: SpawnCrimeParams): ActiveCrime | null {
   }
 
   const assailantId = `assailant-${assailantIdSeq++}`;
+  const assailantInitPos = isPursuit ? vehiclePos.clone() : pos.clone();
   const assailant: AssailantActor = {
     id: assailantId,
     crimeId: id,
     rig: suspectRig,
-    pos: isPursuit ? vehiclePos.clone() : pos.clone(),
+    anim: convertedPed ? convertedPed.anim : createHumanoidAnimState(),
+    footNav: createFootNavState(assailantInitPos),
+    traits: convertedPed ? convertedPed.traits : createActorTraits(rng, true),
+    pos: assailantInitPos,
     yaw: convertedPed ? convertedPed.yaw : rng() * Math.PI * 2,
+    velX: 0,
+    velZ: 0,
     hp: 100,
     maxHp: 100,
     armor: suspectArmor,
@@ -589,12 +599,18 @@ export function promoteCivilianToPursuit(
 
   const magSize = config.weapons.pistol.magSize;
   const assailantId = `assailant-${assailantIdSeq++}`;
+  const assailantInitPos = civilian.pos.clone();
   const assailant: AssailantActor = {
     id: assailantId,
     crimeId: id,
     rig: suspectRig,
-    pos: civilian.pos.clone(),
+    anim: createHumanoidAnimState(),
+    footNav: createFootNavState(assailantInitPos),
+    traits: createActorTraits(rng, true),
+    pos: assailantInitPos,
     yaw: civilian.yaw,
+    velX: 0,
+    velZ: 0,
     hp: 100,
     maxHp: 100,
     armor: 15,
@@ -1189,6 +1205,7 @@ export interface UpdateCrimesParams {
   hierarchy: SceneWorldHierarchy;
   roadGraph: TownRoadGraph;
   staticBvh: StaticObstacleBVH;
+  footNav?: FootNavGrid | null;
   config: EngineConfigAsset;
   combat: CombatSystem;
   vfx: SimVfxManager;
@@ -1217,6 +1234,7 @@ export function updateCrimes(params: UpdateCrimesParams, dt: number): void {
     hierarchy,
     roadGraph,
     staticBvh,
+    footNav,
     config,
     combat,
     vfx,
@@ -1364,6 +1382,8 @@ export function updateCrimes(params: UpdateCrimesParams, dt: number): void {
           audio,
           simTime,
           dt,
+          footNav,
+          allVehicles,
         );
       }
     } else {

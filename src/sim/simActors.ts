@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SeatPartSpec } from '../assets/assetTypes';
 import { BuiltHingeRef } from '../assets/jsonModelBuilder';
+import { createHumanoidAnimState, HumanoidAnimState } from './humanoidAnim';
 import {
   CaseAssignmentRole,
   CrimeType,
@@ -19,6 +20,117 @@ import { RagdollState } from './vfx';
 export type CowardiceState = 'steady' | 'suppressed' | 'fleeing';
 
 export type BoardingState = 'dismounted' | 'entering' | 'seated' | 'exiting';
+
+export interface ActorTraits {
+  bravery: number;
+  curiosity: number;
+  sociability: number;
+  diligence: number;
+  impatience: number;
+}
+
+export interface FootNavState {
+  path: THREE.Vector3[];
+  idx: number;
+  goalX: number;
+  goalZ: number;
+  repathTimer: number;
+  stuckTimer: number;
+  avoidSign: 1 | -1;
+  avoidTimer: number;
+  lastPos: THREE.Vector3;
+}
+
+export type PedSideQuestKind =
+  | 'none'
+  | 'visit_poi'
+  | 'chat_partner'
+  | 'rubberneck'
+  | 'aid_injured'
+  | 'panic_cower';
+
+export interface PedSideQuestState {
+  kind: PedSideQuestKind;
+  targetPos: THREE.Vector3;
+  lookPos: THREE.Vector3;
+  targetEntityId: string | null;
+  timer: number;
+  maxTimer: number;
+  cooldown: number;
+  arrived: boolean;
+  label: string;
+}
+
+export type OfficerSideQuestKind =
+  | 'none'
+  | 'aid_civilian'
+  | 'investigate_wreck'
+  | 'interview_witness'
+  | 'foot_beat';
+
+export interface OfficerSideQuestState {
+  kind: OfficerSideQuestKind;
+  targetPos: THREE.Vector3;
+  lookPos: THREE.Vector3;
+  targetEntityId: string | null;
+  timer: number;
+  cooldown: number;
+  arrived: boolean;
+  label: string;
+}
+
+export function createActorTraits(rng: () => number, heavyBias = false): ActorTraits {
+  return {
+    bravery: THREE.MathUtils.clamp((heavyBias ? 0.65 : 0.2) + rng() * 0.65, 0, 1),
+    curiosity: rng(),
+    sociability: rng(),
+    diligence: THREE.MathUtils.clamp((heavyBias ? 0.55 : 0.3) + rng() * 0.6, 0, 1),
+    impatience: rng(),
+  };
+}
+
+export function createFootNavState(pos: THREE.Vector3): FootNavState {
+  return {
+    path: [],
+    idx: 0,
+    goalX: pos.x,
+    goalZ: pos.z,
+    repathTimer: 0,
+    stuckTimer: 0,
+    avoidSign: 1,
+    avoidTimer: 0,
+    lastPos: pos.clone(),
+  };
+}
+
+export function createPedSideQuestState(pos: THREE.Vector3): PedSideQuestState {
+  return {
+    kind: 'none',
+    targetPos: pos.clone(),
+    lookPos: pos.clone(),
+    targetEntityId: null,
+    timer: 0,
+    maxTimer: 0,
+    cooldown: 0,
+    arrived: false,
+    label: '',
+  };
+}
+
+export function createOfficerSideQuestState(pos: THREE.Vector3): OfficerSideQuestState {
+  return {
+    kind: 'none',
+    targetPos: pos.clone(),
+    lookPos: pos.clone(),
+    targetEntityId: null,
+    timer: 0,
+    cooldown: 0,
+    arrived: false,
+    label: '',
+  };
+}
+
+export { createHumanoidAnimState };
 
 export interface VehicleSeatState {
   slotIndex: number;
@@ -44,8 +156,16 @@ export interface OfficerActor {
   targetSeatIndex: number | null;
   assignedCrimeId: string | null;
   rig: HumanoidRig;
+  anim: HumanoidAnimState;
+  footNav: FootNavState;
+  traits: ActorTraits;
+  sideQuest: OfficerSideQuestState;
+  activeGoal: string;
+  goalHoldTimer: number;
   pos: THREE.Vector3;
   yaw: number;
+  velX: number;
+  velZ: number;
   hp: number;
   maxHp: number;
   armor: number;
@@ -76,8 +196,13 @@ export interface AssailantActor {
   id: string;
   crimeId: string | null;
   rig: HumanoidRig;
+  anim: HumanoidAnimState;
+  footNav: FootNavState;
+  traits: ActorTraits;
   pos: THREE.Vector3;
   yaw: number;
+  velX: number;
+  velZ: number;
   hp: number;
   maxHp: number;
   armor: number;
@@ -123,6 +248,7 @@ export interface PoliceUnit {
   status: UnitStatus;
   activeGoal: PoliceUnitGoalId;
   goalReason: string;
+  goalHoldTimer: number;
   mounted: boolean;
   freeRoam: boolean;
   dismountTimer: number;
@@ -156,9 +282,12 @@ export interface PoliceUnit {
   beingTowed: boolean;
   debugAvoidActive?: boolean;
   patrolTimer?: number;
+  patrolPauseTimer?: number;
   patrolTargetNodeId?: number | null;
+  sceneSecureTimer?: number;
   stalledGoalTimer?: number;
   bayApproachTimer?: number;
+  bayBlockedTimer?: number;
 }
 
 export type NailMatPhase = 'en_route' | 'deploying' | 'armed' | 'recovering';
@@ -301,6 +430,10 @@ export interface CivilianVehicle {
 export interface PedestrianActor {
   id: string;
   rig: HumanoidRig;
+  anim: HumanoidAnimState;
+  footNav: FootNavState;
+  traits: ActorTraits;
+  sideQuest: PedSideQuestState;
   pos: THREE.Vector3;
   yaw: number;
   velX: number;
@@ -308,6 +441,7 @@ export interface PedestrianActor {
   jumpY: number;
   jumpVelY: number;
   activeGoal: string;
+  goalHoldTimer: number;
   blockCx: number;
   blockCz: number;
   loopRadius: number;
