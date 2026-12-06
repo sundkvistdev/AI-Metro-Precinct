@@ -1068,6 +1068,7 @@ export interface LoadedJsonAssets {
   models: Record<string, ProceduralModelAsset>;
   audio: Record<string, ProceduralAudioAsset>;
   media: Record<string, ImportedMediaAsset>;
+  rawPackageFiles?: Record<string, Uint8Array>;
 }
 
 export interface AssetLoadResult {

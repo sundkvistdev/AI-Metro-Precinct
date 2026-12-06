@@ -134,7 +134,13 @@ export function decodeHuffmanSmbf(encoded: Uint8Array): Uint8Array {
 }
 
 export function decodeBobjBinaryModel(encoded: Uint8Array): CompiledBinaryModelData {
-  const raw = decodeHuffmanSmbf(encoded);
+  const isRawBobj =
+    encoded.length >= 4 &&
+    encoded[0] === BOBJ_MAGIC[0] &&
+    encoded[1] === BOBJ_MAGIC[1] &&
+    encoded[2] === BOBJ_MAGIC[2] &&
+    encoded[3] === BOBJ_MAGIC[3];
+  const raw = isRawBobj ? encoded : decodeHuffmanSmbf(encoded);
   if (raw.length < 11) {
     throw new Error('Invalid BOBJ buffer');
   }

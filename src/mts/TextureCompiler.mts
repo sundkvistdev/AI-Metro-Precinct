@@ -826,14 +826,82 @@ function makePngChunk(type: string, data: Uint8Array): Buffer {
 	return chunk;
 }
 
+function paethPred(a: number, b: number, c: number): number {
+	const p = a + b - c;
+	const pa = Math.abs(p - a);
+	const pb = Math.abs(p - b);
+	const pc = Math.abs(p - c);
+	if (pa <= pb && pa <= pc) return a;
+	if (pb <= pc) return b;
+	return c;
+}
+
 function encodePngRgba(width: number, height: number, rgba: Uint8ClampedArray): Uint8Array {
-	const stride = width * 4 + 1;
-	const raw = Buffer.allocUnsafe(stride * height);
+	const rowBytes = width * 4;
+	const stride = rowBytes + 1;
+	const rawNone = Buffer.allocUnsafe(stride * height);
+	const rawAdaptive = Buffer.allocUnsafe(stride * height);
+	const candidates = [
+		Buffer.allocUnsafe(rowBytes),
+		Buffer.allocUnsafe(rowBytes),
+		Buffer.allocUnsafe(rowBytes),
+		Buffer.allocUnsafe(rowBytes),
+	];
+
 	for (let y = 0; y < height; y++) {
-		const rowOffset = y * stride;
-		raw[rowOffset] = 0; // Filter type 0 (None)
-		const srcOffset = y * width * 4;
-		Buffer.from(rgba.buffer, rgba.byteOffset + srcOffset, width * 4).copy(raw, rowOffset + 1);
+		const srcOff = y * rowBytes;
+		const outRowOffset = y * stride;
+		rawNone[outRowOffset] = 0;
+		Buffer.from(rgba.buffer, rgba.byteOffset + srcOff, rowBytes).copy(rawNone, outRowOffset + 1);
+
+		const prevOff = y > 0 ? (y - 1) * rowBytes : -1;
+		let sad0 = 0;
+		let sad1 = 0;
+		let sad2 = 0;
+		let sad4 = 0;
+
+		for (let i = 0; i < rowBytes; i++) {
+			const x = rgba[srcOff + i];
+			const a = i >= 4 ? rgba[srcOff + i - 4] : 0;
+			const b = prevOff >= 0 ? rgba[prevOff + i] : 0;
+			const c = prevOff >= 0 && i >= 4 ? rgba[prevOff + i - 4] : 0;
+
+			const f0 = x;
+			const f1 = (x - a) & 0xff;
+			const f2 = (x - b) & 0xff;
+			const f4 = (x - paethPred(a, b, c)) & 0xff;
+
+			candidates[0][i] = f0;
+			candidates[1][i] = f1;
+			candidates[2][i] = f2;
+			candidates[3][i] = f4;
+
+			sad0 += f0 < 128 ? f0 : 256 - f0;
+			sad1 += f1 < 128 ? f1 : 256 - f1;
+			sad2 += f2 < 128 ? f2 : 256 - f2;
+			sad4 += f4 < 128 ? f4 : 256 - f4;
+		}
+
+		let bestFilter = 0;
+		let bestBuf = candidates[0];
+		let bestSad = sad0;
+		if (sad1 < bestSad) {
+			bestSad = sad1;
+			bestFilter = 1;
+			bestBuf = candidates[1];
+		}
+		if (sad2 < bestSad) {
+			bestSad = sad2;
+			bestFilter = 2;
+			bestBuf = candidates[2];
+		}
+		if (sad4 < bestSad) {
+			bestFilter = 4;
+			bestBuf = candidates[3];
+		}
+
+		rawAdaptive[outRowOffset] = bestFilter;
+		bestBuf.copy(rawAdaptive, outRowOffset + 1);
 	}
 
 	const ihdr = Buffer.allocUnsafe(13);
@@ -845,7 +913,9 @@ function encodePngRgba(width: number, height: number, rgba: Uint8ClampedArray): 
 	ihdr[11] = 0;
 	ihdr[12] = 0;
 
-	const idat = deflateSync(raw, { level: 6 });
+	const idatNone = deflateSync(rawNone, { level: 9 });
+	const idatAdaptive = deflateSync(rawAdaptive, { level: 9 });
+	const idat = idatNone.length <= idatAdaptive.length ? idatNone : idatAdaptive;
 	const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 	return new Uint8Array(
@@ -860,6 +930,7 @@ function encodePngRgba(width: number, height: number, rgba: Uint8ClampedArray): 
 
 export interface CompiledTextureOutput {
 	bytes: Uint8Array;
+	rgba: Uint8Array;
 	format: "png" | "webp";
 	width: number;
 	height: number;
@@ -875,6 +946,7 @@ export class TextureCompiler {
 			renderLayer(canvas, asset, layer);
 		}
 
+		const rgbaCopy = new Uint8Array(canvas.data);
 		const pngBytes = encodePngRgba(w, h, canvas.data);
 		if (asset.targetFormat === "webp") {
 			const res = spawnSync(
@@ -885,6 +957,7 @@ export class TextureCompiler {
 			if (res.status === 0 && res.stdout && res.stdout.length > 0) {
 				return {
 					bytes: new Uint8Array(res.stdout),
+					rgba: rgbaCopy,
 					format: "webp",
 					width: w,
 					height: h,
@@ -894,6 +967,7 @@ export class TextureCompiler {
 
 		return {
 			bytes: pngBytes,
+			rgba: rgbaCopy,
 			format: "png",
 			width: w,
 			height: h,

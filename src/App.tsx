@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AssetIssue, AssetLoadResult } from './assets/assetTypes';
 import {
+  exportAssetBundleToSmpk,
   exportAssetBundleToZip,
+  loadAssetBundleFromFile,
   loadJsonAssetBundle,
-  loadJsonAssetBundleFromZip,
 } from './assets/jsonAssetLoader';
 import { validateAssetPackLive, ValidationIssue } from './assets/packValidator';
 import { simEventLog } from './assets/simEventLog';
@@ -67,7 +68,7 @@ const INITIAL_SNAPSHOT: SimSnapshot = {
   isSoftwareGl: false,
   paintPalette: [],
   assetPackName: 'unloaded',
-  assetSourceLabel: '/jdataassets/manifest.json',
+  assetSourceLabel: 'packages/metro_precinct_core/pack.smpk',
   configVersion: '3.0.0',
   activeMapId: 'metro_default',
   mapName: 'Metro Grid',
@@ -189,7 +190,7 @@ export default function App() {
 
   const loadDefaultPack = useCallback(async () => {
     setLoadingAssets(true);
-    const result = await loadJsonAssetBundle('/packages/metro_precinct_core/pack.json');
+    const result = await loadJsonAssetBundle('packages/metro_precinct_core/pack.smpk');
     setLoadingAssets(false);
     applyNewAssetResult(result);
     if (!result.fatalError && result.issues.length === 0) {
@@ -271,7 +272,7 @@ export default function App() {
   const handleLoadZipPack = useCallback(
     async (file: File) => {
       setLoadingAssets(true);
-      const result = await loadJsonAssetBundleFromZip(file);
+      const result = await loadAssetBundleFromFile(file);
       setLoadingAssets(false);
       applyNewAssetResult(result);
     },
@@ -291,6 +292,32 @@ export default function App() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     simEventLog.info('asset', `Exported Pack V3 ZIP`, `${a.download}`);
+  }, [preflightResult]);
+
+  const handleExportSmpkPack = useCallback(async () => {
+    const assets = engineRef.current?.getLoadedAssets() ?? preflightResult?.assets;
+    if (!assets) return;
+    const packed = await exportAssetBundleToSmpk(assets);
+    const copy = new Uint8Array(packed.bytes.byteLength);
+    copy.set(packed.bytes);
+    const blob = new Blob([copy], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${assets.manifest.packName || 'metro_precinct_pack'}.smpk`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    const pct =
+      packed.totalRawBytes > 0
+        ? ((1 - packed.compressedBytes / packed.totalRawBytes) * 100).toFixed(1)
+        : '0.0';
+    simEventLog.info(
+      'asset',
+      `Exported Portable SMPK`,
+      `${a.download} (${Math.round(packed.compressedBytes / 1024)} KB, -${pct}% vs ${Math.round(packed.totalRawBytes / 1024)} KB raw)`,
+    );
   }, [preflightResult]);
 
   const handleTogglePane = useCallback(
@@ -475,7 +502,7 @@ export default function App() {
   const activeSourceLabel =
     screen === 'playing' && snapshot.assetsLoaded
       ? snapshot.assetSourceLabel
-      : preflightResult?.sourceLabel ?? '/jdataassets/manifest.json';
+      : preflightResult?.sourceLabel ?? 'packages/metro_precinct_core/pack.smpk';
 
   const currentAssets =
     screen === 'playing'
@@ -599,6 +626,7 @@ export default function App() {
             onSetMaxPhysicsParts={handleSetMaxPhysicsParts}
             onLoadZipPack={(file) => void handleLoadZipPack(file)}
             onExportZipPack={() => void handleExportZipPack()}
+            onExportSmpkPack={() => void handleExportSmpkPack()}
             onReloadDefaultPack={() => void loadDefaultPack()}
             onOpenErrorDialog={() => setErrorDialogOpen(true)}
             onOpenValidator={() => setValidatorOpen(true)}

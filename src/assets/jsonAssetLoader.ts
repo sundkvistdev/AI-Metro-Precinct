@@ -16,10 +16,71 @@ import {
   VehicleAssetDef,
 } from './assetTypes';
 import { decodeBobjBinaryModel } from './binaryModelDecoder';
+import SmpkCodec, { type SmpkInputFile, type SmpkUnpackedEntry } from '../mts/SmpkCodec.mts';
 import { simEventLog } from './simEventLog';
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function resolvePackAssetUrl(manifestUrl: string, assetPath: string): string {
+  const trimmed = assetPath.trim();
+  if (!trimmed) return trimmed;
+  if (/^(https?:|blob:|data:)/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+    const manifestResolved = new URL(manifestUrl, baseHref);
+    const assetResolved = new URL(trimmed.replace(/^\.\//, ''), manifestResolved);
+    const originHref = new URL(baseHref).origin;
+    if (assetResolved.origin === originHref) {
+      return `${assetResolved.pathname}${assetResolved.search}${assetResolved.hash}`;
+    }
+    return assetResolved.toString();
+  } catch {
+    const slashIdx = manifestUrl.lastIndexOf('/');
+    const baseDir = slashIdx >= 0 ? manifestUrl.slice(0, slashIdx + 1) : '';
+    return `${baseDir}${trimmed.replace(/^\/+/, '')}`;
+  }
+}
+
+function rgbaToCanvasElement(rgba: Uint8Array, width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const imgData = new ImageData(new Uint8ClampedArray(rgba), width, height);
+    ctx.putImageData(imgData, 0, 0);
+  }
+  return canvas;
+}
+
+function extractImageRgbaAndBlob(
+  image: HTMLImageElement | HTMLCanvasElement,
+): Promise<{ rgba: Uint8Array; width: number; height: number; pngBytes: Uint8Array } | null> {
+  const w = image instanceof HTMLImageElement ? image.naturalWidth || image.width : image.width;
+  const h = image instanceof HTMLImageElement ? image.naturalHeight || image.height : image.height;
+  if (!w || !h) return Promise.resolve(null);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.resolve(null);
+  ctx.drawImage(image, 0, 0, w, h);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const rgba = new Uint8Array(imgData.data.buffer.slice(0));
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        resolve(null);
+        return;
+      }
+      void blob.arrayBuffer().then((buf) => {
+        resolve({ rgba, width: w, height: h, pngBytes: new Uint8Array(buf) });
+      });
+    }, 'image/png');
+  });
 }
 
 export function createBuiltinDefaultLightbars(): Record<string, LightbarAssetDef> {
@@ -608,13 +669,65 @@ export function revokeMediaObjectUrls(media: Record<string, ImportedMediaAsset>)
 }
 
 export async function loadJsonAssetBundle(
-  manifestUrl = '/packages/metro_precinct_core/pack.json',
+  manifestUrl = 'packages/metro_precinct_core/pack.smpk',
 ): Promise<AssetLoadResult> {
   const issues: AssetIssue[] = [];
+  const baseHref = typeof window !== 'undefined' ? window.location.href : 'http://localhost/';
+  let effectiveUrl = manifestUrl;
+  try {
+    const resolved = new URL(manifestUrl, baseHref);
+    effectiveUrl =
+      resolved.origin === new URL(baseHref).origin
+        ? `${resolved.pathname}${resolved.search}${resolved.hash}`
+        : resolved.toString();
+  } catch {
+    effectiveUrl = manifestUrl;
+  }
+
+  // If targeting an experimental .smpk binary package (or server responds with SMPK magic), load directly
+  if (/\.smpk(\?.*)?$/i.test(effectiveUrl)) {
+    try {
+      const res = await fetch(effectiveUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (SmpkCodec.isSmpkBuffer(bytes)) {
+          return await loadAssetBundleFromSmpk(bytes, effectiveUrl);
+        }
+      } else if (/pack\.smpk(\?.*)?$/i.test(effectiveUrl)) {
+        // Backward-compatible fallback to loose portable pack.json if pack.smpk is absent
+        effectiveUrl = effectiveUrl.replace(/pack\.smpk(\?.*)?$/i, 'pack.json$1');
+      } else {
+        throw new Error(`HTTP ${res.status} loading ${effectiveUrl}`);
+      }
+    } catch (err) {
+      if (!/pack\.smpk(\?.*)?$/i.test(effectiveUrl)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const issue: AssetIssue = {
+          severity: 'fatal',
+          category: 'manifest',
+          id: 'smpk_package',
+          path: effectiveUrl,
+          message: msg,
+        };
+        logAssetIssue(issue);
+        issues.push(issue);
+        return {
+          assets: null,
+          config: null,
+          issues,
+          fatalError: `Fatal SMPK Package Failure (${effectiveUrl}): ${msg}`,
+          sourceLabel: effectiveUrl,
+        };
+      }
+      effectiveUrl = effectiveUrl.replace(/pack\.smpk(\?.*)?$/i, 'pack.json$1');
+    }
+  }
+
+  const rawPackageFiles: Record<string, Uint8Array> = {};
 
   let manifest: AssetManifest;
   try {
-    manifest = await fetchJsonStrict<AssetManifest>(manifestUrl);
+    manifest = await fetchJsonStrict<AssetManifest>(effectiveUrl);
     if (!isObjectRecord(manifest) || typeof manifest.config !== 'string') {
       throw new Error('Manifest missing required "config" JSON reference.');
     }
@@ -627,7 +740,7 @@ export async function loadJsonAssetBundle(
       severity: 'fatal',
       category: 'manifest',
       id: 'manifest',
-      path: manifestUrl,
+      path: effectiveUrl,
       message: msg,
     };
     logAssetIssue(issue);
@@ -636,14 +749,15 @@ export async function loadJsonAssetBundle(
       assets: null,
       config: null,
       issues,
-      fatalError: `Fatal Manifest Failure (${manifestUrl}): ${msg}`,
-      sourceLabel: manifestUrl,
+      fatalError: `Fatal Manifest Failure (${effectiveUrl}): ${msg}`,
+      sourceLabel: effectiveUrl,
     };
   }
 
+  const configUrl = resolvePackAssetUrl(effectiveUrl, manifest.config);
   let config: EngineConfigAsset;
   try {
-    const rawConfig = await fetchJsonStrict<unknown>(manifest.config);
+    const rawConfig = await fetchJsonStrict<unknown>(configUrl);
     if (!validateEngineConfig(rawConfig)) {
       throw new Error('Engine config JSON failed schema validation (missing required sections).');
     }
@@ -664,7 +778,7 @@ export async function loadJsonAssetBundle(
       config: null,
       issues,
       fatalError: `Fatal Engine Config Failure (${manifest.config}): ${msg}`,
-      sourceLabel: manifest.packName || manifestUrl,
+      sourceLabel: manifest.packName || effectiveUrl,
     };
   }
 
@@ -684,8 +798,9 @@ export async function loadJsonAssetBundle(
 
   await Promise.all(
     Object.entries(mapPathsToLoad).map(async ([mapKey, mapPath]) => {
+      const resolvedUrl = resolvePackAssetUrl(effectiveUrl, mapPath);
       try {
-        const rawMap = await fetchJsonStrict<unknown>(mapPath);
+        const rawMap = await fetchJsonStrict<unknown>(resolvedUrl);
         if (!validateMapAsset(rawMap)) {
           throw new Error('Map JSON failed schema validation.');
         }
@@ -711,7 +826,7 @@ export async function loadJsonAssetBundle(
       severity: 'fatal',
       category: 'map',
       id: 'world_map',
-      path: manifest.map || manifestUrl,
+      path: manifest.map || effectiveUrl,
       message: 'Failed to load any valid map JSON.',
     };
     logAssetIssue(issue);
@@ -720,8 +835,8 @@ export async function loadJsonAssetBundle(
       assets: null,
       config,
       issues,
-      fatalError: `Fatal Map Failure: no playable maps loaded from ${manifest.packName || manifestUrl}.`,
-      sourceLabel: manifest.packName || manifestUrl,
+      fatalError: `Fatal Map Failure: no playable maps loaded from ${manifest.packName || effectiveUrl}.`,
+      sourceLabel: manifest.packName || effectiveUrl,
     };
   }
 
@@ -731,8 +846,9 @@ export async function loadJsonAssetBundle(
 
   const materials: Record<string, ModelMaterialDef> = {};
   if (typeof manifest.materials === 'string' && manifest.materials.trim()) {
+    const matUrl = resolvePackAssetUrl(effectiveUrl, manifest.materials);
     try {
-      const rawMats = await fetchJsonStrict<unknown>(manifest.materials);
+      const rawMats = await fetchJsonStrict<unknown>(matUrl);
       if (!validateMaterialsRecord(rawMats)) {
         throw new Error('Invalid shared materials JSON format.');
       }
@@ -759,9 +875,10 @@ export async function loadJsonAssetBundle(
 
   await Promise.all([
     Promise.all(
-      Object.entries(manifest.lightbars ?? {}).map(async ([key, path]) => {
+      Object.entries(manifest.lightbars ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
-          const data = await fetchJsonStrict<unknown>(path);
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
           if (!validateLightbarAsset(data)) throw new Error('Invalid jdata-lightbar-v3 format.');
           lightbars[data.id || key] = data;
         } catch (err) {
@@ -769,7 +886,7 @@ export async function loadJsonAssetBundle(
             severity: 'error',
             category: 'lightbar',
             id: key,
-            path,
+            path: rawPath,
             message: err instanceof Error ? err.message : String(err),
           };
           logAssetIssue(issue);
@@ -778,9 +895,10 @@ export async function loadJsonAssetBundle(
       }),
     ),
     Promise.all(
-      Object.entries(manifest.vehicles ?? {}).map(async ([key, path]) => {
+      Object.entries(manifest.vehicles ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
-          const data = await fetchJsonStrict<unknown>(path);
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
           if (!validateVehicleAsset(data)) throw new Error('Invalid jdata-vehicle-v3 format.');
           vehicleDefs[data.id || key] = data;
         } catch (err) {
@@ -788,7 +906,7 @@ export async function loadJsonAssetBundle(
             severity: 'error',
             category: 'vehicle',
             id: key,
-            path,
+            path: rawPath,
             message: err instanceof Error ? err.message : String(err),
           };
           logAssetIssue(issue);
@@ -797,18 +915,21 @@ export async function loadJsonAssetBundle(
       }),
     ),
     Promise.all(
-      Object.entries(manifest.textures ?? {}).map(async ([key, path]) => {
+      Object.entries(manifest.textures ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
-          const isImageUrl = /\.(png|webp|jpe?g)(\?.*)?$/i.test(path);
+          const isImageUrl = /\.(png|webp|jpe?g)(\?.*)?$/i.test(rawPath);
           const compiledMeta = manifest.compiledAssets?.textures?.[key];
           if (isImageUrl || compiledMeta) {
-            const res = await fetch(path, { cache: 'no-store' });
-            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled texture ${path}`);
-            const blob = await res.blob();
-            const objUrl = URL.createObjectURL(blob);
+            const res = await fetch(resolvedUrl, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled texture ${resolvedUrl}`);
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            const extFmt = rawPath.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
+            const mime = extFmt === 'webp' ? 'image/webp' : 'image/png';
+            rawPackageFiles[`textures/${key}.${extFmt}`] = bytes;
+            const objUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
             const img = await decodeImageElement(objUrl);
             URL.revokeObjectURL(objUrl);
-            const extFmt = path.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
             textures[key] = {
               format: 'jdata-texture-v2',
               id: key,
@@ -817,7 +938,7 @@ export async function loadJsonAssetBundle(
               height: compiledMeta?.height ?? (img.naturalHeight || img.height || 256),
               colorSpace: compiledMeta?.colorSpace ?? 'srgb',
               targetFormat: compiledMeta?.format ?? extFmt,
-              compiledUrl: path,
+              compiledUrl: resolvedUrl,
               compiledFormat: compiledMeta?.format ?? extFmt,
               compiledImage: img,
               repeat: compiledMeta?.repeat,
@@ -826,7 +947,7 @@ export async function loadJsonAssetBundle(
             };
             return;
           }
-          const data = await fetchJsonStrict<unknown>(path);
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
           if (!validateTextureAsset(data)) throw new Error('Invalid jdata-texture format.');
           textures[key] = data;
         } catch (err) {
@@ -834,7 +955,7 @@ export async function loadJsonAssetBundle(
             severity: 'error',
             category: 'texture',
             id: key,
-            path,
+            path: rawPath,
             message: `${err instanceof Error ? err.message : String(err)} (using magenta fallback)`,
           };
           logAssetIssue(issue);
@@ -843,13 +964,15 @@ export async function loadJsonAssetBundle(
       }),
     ),
     Promise.all(
-      Object.entries(manifest.models ?? {}).map(async ([key, path]) => {
+      Object.entries(manifest.models ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
-          const isBinaryModel = /\.bobj(\?.*)?$/i.test(path);
+          const isBinaryModel = /\.bobj(\?.*)?$/i.test(rawPath);
           if (isBinaryModel || manifest.compiledAssets?.models?.[key]) {
-            const res = await fetch(path, { cache: 'no-store' });
-            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled model ${path}`);
+            const res = await fetch(resolvedUrl, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled model ${resolvedUrl}`);
             const buf = new Uint8Array(await res.arrayBuffer());
+            rawPackageFiles[`models/${key}.bobj`] = buf;
             const decoded = decodeBobjBinaryModel(buf);
             models[key] = {
               format: 'jdata-model-v2',
@@ -858,12 +981,12 @@ export async function loadJsonAssetBundle(
               flags: decoded.flags,
               materials: decoded.materials,
               parts: [],
-              compiledUrl: path,
+              compiledUrl: resolvedUrl,
               compiledBinary: decoded,
             };
             return;
           }
-          const data = await fetchJsonStrict<unknown>(path);
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
           if (!validateModelAsset(data)) throw new Error('Invalid jdata-model format.');
           models[key] = data;
         } catch (err) {
@@ -871,7 +994,7 @@ export async function loadJsonAssetBundle(
             severity: 'error',
             category: 'model',
             id: key,
-            path,
+            path: rawPath,
             message: `${err instanceof Error ? err.message : String(err)} (using magenta cube fallback)`,
           };
           logAssetIssue(issue);
@@ -880,26 +1003,27 @@ export async function loadJsonAssetBundle(
       }),
     ),
     Promise.all(
-      Object.entries(manifest.audio ?? {}).map(async ([key, path]) => {
+      Object.entries(manifest.audio ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
-          const isAudioFile = /\.(wav|mp3|ogg)(\?.*)?$/i.test(path);
+          const isAudioFile = /\.(wav|mp3|ogg)(\?.*)?$/i.test(rawPath);
           const compiledMeta = manifest.compiledAssets?.audio?.[key];
           if (isAudioFile || compiledMeta) {
-            const extFmt = path.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
+            const extFmt = rawPath.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
             audio[key] = {
               format: 'jdata-audio-v2',
               id: key,
               seed: 1,
               kind: compiledMeta?.kind ?? (key.startsWith('siren_') ? 'siren_sweep' : 'filtered_noise_burst'),
               targetFormat: compiledMeta?.format ?? extFmt,
-              compiledUrl: path,
+              compiledUrl: resolvedUrl,
               compiledFormat: compiledMeta?.format ?? extFmt,
               loopDurationSec: compiledMeta?.durationSec,
               gain: compiledMeta?.gain ?? 0.35,
             };
             return;
           }
-          const data = await fetchJsonStrict<unknown>(path);
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
           if (!validateAudioAsset(data)) throw new Error('Invalid jdata-audio format.');
           audio[key] = data;
         } catch (err) {
@@ -907,7 +1031,7 @@ export async function loadJsonAssetBundle(
             severity: 'error',
             category: 'audio',
             id: key,
-            path,
+            path: rawPath,
             message: err instanceof Error ? err.message : String(err),
           };
           logAssetIssue(issue);
@@ -917,9 +1041,10 @@ export async function loadJsonAssetBundle(
     ),
     Promise.all(
       Object.entries(manifest.media ?? {}).map(async ([key, meta]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, meta.path);
         try {
-          const res = await fetch(meta.path, { cache: 'no-store' });
-          if (!res.ok) throw new Error(`HTTP ${res.status} loading media ${meta.path}`);
+          const res = await fetch(resolvedUrl, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status} loading media ${resolvedUrl}`);
           const bytes = new Uint8Array(await res.arrayBuffer());
           media[key] = await createMediaAssetFromBytes(
             key,
@@ -949,7 +1074,7 @@ export async function loadJsonAssetBundle(
     'asset',
     'Pack Loaded',
     `Loaded "${manifest.packName}" (${manifest.formatVersion}) with ${mapIds.length} map(s), ${Object.keys(lightbars).length} lightbar(s).`,
-    manifestUrl,
+    effectiveUrl,
   );
 
   return {
@@ -966,11 +1091,12 @@ export async function loadJsonAssetBundle(
       models,
       audio,
       media,
+      rawPackageFiles,
     },
     config,
     issues,
     fatalError: null,
-    sourceLabel: `Built-in (${manifest.packName} v${manifest.formatVersion})`,
+    sourceLabel: `Portable (${manifest.packName} v${manifest.formatVersion})`,
   };
 }
 
@@ -1249,6 +1375,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
   const models: Record<string, ProceduralModelAsset> = {};
   const audio: Record<string, ProceduralAudioAsset> = {};
   const media: Record<string, ImportedMediaAsset> = {};
+  const rawPackageFiles: Record<string, Uint8Array> = {};
 
   await Promise.all([
     Promise.all(
@@ -1306,6 +1433,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
             copy.set(bytes);
             const extFmt = path.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
             const mime = extFmt === 'webp' ? 'image/webp' : 'image/png';
+            rawPackageFiles[`textures/${key}.${extFmt}`] = copy;
             const objUrl = URL.createObjectURL(new Blob([copy], { type: mime }));
             const img = await decodeImageElement(objUrl);
             URL.revokeObjectURL(objUrl);
@@ -1350,6 +1478,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
           const isBinaryModel = /\.bobj(\?.*)?$/i.test(path);
           if (isBinaryModel || manifest.compiledAssets?.models?.[key]) {
             const bytes = await entry.async('uint8array');
+            rawPackageFiles[`models/${key}.bobj`] = bytes;
             const decoded = decodeBobjBinaryModel(bytes);
             models[key] = {
               format: 'jdata-model-v2',
@@ -1389,6 +1518,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
           if (isAudioFile || compiledMeta) {
             const bytes = await entry.async('uint8array');
             const extFmt = path.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
+            rawPackageFiles[`audio/${key}.${extFmt}`] = bytes;
             const mediaItem = await createMediaAssetFromBytes(
               `__zip_audio_${key}`,
               'audio',
@@ -1478,6 +1608,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
       models,
       audio,
       media,
+      rawPackageFiles,
     },
     config,
     issues,
@@ -1653,6 +1784,32 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
   }
 
   for (const [id, tex] of Object.entries(assets.textures)) {
+    if (tex.layers.length === 0 && tex.compiledImage) {
+      const ext = tex.compiledFormat === 'webp' || tex.targetFormat === 'webp' ? 'webp' : 'png';
+      const rel = `textures/${id}.${ext}`;
+      const cachedBytes = assets.rawPackageFiles?.[rel];
+      const extracted = cachedBytes ? null : await extractImageRgbaAndBlob(tex.compiledImage);
+      const fileBytes = cachedBytes ?? extracted?.pngBytes;
+      if (fileBytes && fileBytes.length > 0) {
+        const finalExt = cachedBytes ? ext : 'png';
+        const finalRel = `textures/${id}.${finalExt}`;
+        exportedManifest.textures[id] = finalRel;
+        exportedManifest.compiledAssets ??= {};
+        exportedManifest.compiledAssets.textures ??= {};
+        exportedManifest.compiledAssets.textures[id] = {
+          url: finalRel,
+          format: finalExt,
+          width: extracted?.width ?? tex.width,
+          height: extracted?.height ?? tex.height,
+          colorSpace: tex.colorSpace,
+          repeat: tex.repeat,
+          anisotropy: tex.anisotropy,
+          byteSize: fileBytes.length,
+        };
+        zip.file(finalRel, fileBytes);
+        continue;
+      }
+    }
     const rel = `textures/${id}.json`;
     exportedManifest.textures[id] = rel;
     const { compiledImage: _ci, compiledUrl: _cu, compiledFormat: _cf, ...cleanTex } = tex;
@@ -1660,13 +1817,55 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
   }
 
   for (const [id, model] of Object.entries(assets.models)) {
-    const rel = `models/${id}.json`;
-    exportedManifest.models[id] = rel;
-    const { compiledBinary: _cb, compiledUrl: _cu, ...cleanModel } = model;
-    zip.file(rel, JSON.stringify(cleanModel, null, 2));
+    const rawBobj = assets.rawPackageFiles?.[`models/${id}.bobj`];
+    if (model.parts.length === 0 && rawBobj && rawBobj.length > 0) {
+      const rel = `models/${id}.bobj`;
+      exportedManifest.models[id] = rel;
+      const meta = assets.manifest.compiledAssets?.models?.[id];
+      if (meta) {
+        exportedManifest.compiledAssets ??= {};
+        exportedManifest.compiledAssets.models ??= {};
+        exportedManifest.compiledAssets.models[id] = { ...meta, url: rel };
+      }
+      zip.file(rel, rawBobj);
+    } else {
+      const rel = `models/${id}.json`;
+      exportedManifest.models[id] = rel;
+      const { compiledBinary: _cb, compiledUrl: _cu, ...cleanModel } = model;
+      zip.file(rel, JSON.stringify(cleanModel, null, 2));
+    }
   }
 
   for (const [id, aud] of Object.entries(assets.audio)) {
+    const ext = aud.compiledFormat === 'mp3' || aud.targetFormat === 'mp3' ? 'mp3' : 'wav';
+    const relBin = `audio/${id}.${ext}`;
+    const hasJsonSource = Boolean(aud.siren || aud.chirp || aud.noiseBurst || aud.clip);
+    if (!hasJsonSource && aud.compiledUrl) {
+      let bytes = assets.rawPackageFiles?.[relBin];
+      if (!bytes) {
+        try {
+          const res = await fetch(aud.compiledUrl);
+          if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+        } catch {
+          bytes = undefined;
+        }
+      }
+      if (bytes && bytes.length > 0) {
+        exportedManifest.audio[id] = relBin;
+        exportedManifest.compiledAssets ??= {};
+        exportedManifest.compiledAssets.audio ??= {};
+        exportedManifest.compiledAssets.audio[id] = {
+          url: relBin,
+          format: ext,
+          kind: aud.kind,
+          gain: aud.gain,
+          durationSec: aud.loopDurationSec,
+          byteSize: bytes.length,
+        };
+        zip.file(relBin, bytes);
+        continue;
+      }
+    }
     const rel = `audio/${id}.json`;
     exportedManifest.audio[id] = rel;
     const { compiledUrl: _cu, compiledFormat: _cf, ...cleanAudio } = aud;
@@ -1691,4 +1890,763 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
 
   zip.file('manifest.json', JSON.stringify(exportedManifest, null, 2));
   return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+function findSmpkEntry(
+  entries: Map<string, SmpkUnpackedEntry>,
+  assetPath: string,
+): SmpkUnpackedEntry | null {
+  const cleaned = assetPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const stripped = cleaned.replace(/^packages\/[^/]+\//, '').replace(/^jdataassets\//, '');
+  const candidates = [cleaned, stripped];
+  for (const c of candidates) {
+    const direct = entries.get(c);
+    if (direct) return direct;
+  }
+  const lowerClean = cleaned.toLowerCase();
+  const lowerStripped = stripped.toLowerCase();
+  for (const [k, v] of entries.entries()) {
+    const lk = k.toLowerCase();
+    if (
+      lk === lowerClean ||
+      lk === lowerStripped ||
+      lk.endsWith(`/${lowerClean}`) ||
+      lk.endsWith(`/${lowerStripped}`)
+    ) {
+      return v;
+    }
+  }
+  return null;
+}
+
+export async function loadAssetBundleFromSmpk(
+  smpkBytes: Uint8Array,
+  sourceLabel: string,
+): Promise<AssetLoadResult> {
+  const issues: AssetIssue[] = [];
+  const decoder = new TextDecoder();
+
+  let unpacked: ReturnType<typeof SmpkCodec.unpack>;
+  try {
+    unpacked = SmpkCodec.unpack(smpkBytes);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'manifest',
+      id: 'smpk_archive',
+      path: sourceLabel,
+      message: msg,
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config: null,
+      issues,
+      fatalError: `Fatal SMPK Archive Error (${sourceLabel}): ${msg}`,
+      sourceLabel,
+    };
+  }
+
+  const manifestEntry =
+    unpacked.entries.get('pack.json') ?? unpacked.entries.get('manifest.json');
+  if (!manifestEntry) {
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'manifest',
+      id: 'manifest',
+      path: `${sourceLabel}/pack.json`,
+      message: 'SMPK archive does not contain pack.json or manifest.json.',
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config: null,
+      issues,
+      fatalError: `Fatal Pack Error (${sourceLabel}): missing pack.json inside SMPK.`,
+      sourceLabel,
+    };
+  }
+
+  let manifest: AssetManifest;
+  try {
+    manifest = JSON.parse(decoder.decode(manifestEntry.bytes)) as AssetManifest;
+    if (!isObjectRecord(manifest) || typeof manifest.config !== 'string') {
+      throw new Error('Manifest inside SMPK missing required "config" reference.');
+    }
+    if (
+      typeof manifest.map !== 'string' &&
+      (!isObjectRecord(manifest.maps) || Object.keys(manifest.maps).length === 0)
+    ) {
+      throw new Error('Manifest inside SMPK missing required "map" or "maps" reference.');
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'manifest',
+      id: 'manifest',
+      path: `${sourceLabel}/pack.json`,
+      message: msg,
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config: null,
+      issues,
+      fatalError: `Fatal SMPK Manifest Error: ${msg}`,
+      sourceLabel,
+    };
+  }
+
+  const rawPackageFiles: Record<string, Uint8Array> = {};
+  for (const [entryPath, entryVal] of unpacked.entries.entries()) {
+    if (entryVal.bytes.length > 0) {
+      rawPackageFiles[entryPath] = entryVal.bytes;
+    }
+  }
+
+  const configEntry = findSmpkEntry(unpacked.entries, manifest.config);
+  if (!configEntry) {
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'config',
+      id: 'engine_config',
+      path: manifest.config,
+      message: `Missing required engine config "${manifest.config}" inside SMPK.`,
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config: null,
+      issues,
+      fatalError: `Fatal Engine Config Missing inside SMPK: ${manifest.config}`,
+      sourceLabel,
+    };
+  }
+
+  let config: EngineConfigAsset;
+  try {
+    const rawConfig = JSON.parse(decoder.decode(configEntry.bytes)) as unknown;
+    if (!validateEngineConfig(rawConfig)) {
+      throw new Error('Engine config inside SMPK failed schema validation.');
+    }
+    config = rawConfig;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'config',
+      id: 'engine_config',
+      path: manifest.config,
+      message: msg,
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config: null,
+      issues,
+      fatalError: `Fatal Engine Config Error inside SMPK: ${msg}`,
+      sourceLabel,
+    };
+  }
+
+  const maps: Record<string, CustomMapAsset> = {};
+  const mapPathsToLoad: Record<string, string> = {};
+  if (isObjectRecord(manifest.maps)) {
+    for (const [k, v] of Object.entries(manifest.maps)) {
+      if (typeof v === 'string') mapPathsToLoad[k] = v;
+    }
+  }
+  if (typeof manifest.map === 'string' && manifest.map.trim()) {
+    const primaryKey = manifest.defaultMap || 'metro_default';
+    if (!Object.values(mapPathsToLoad).includes(manifest.map)) {
+      mapPathsToLoad[primaryKey] = manifest.map;
+    }
+  }
+
+  for (const [mapKey, mapPath] of Object.entries(mapPathsToLoad)) {
+    try {
+      const entry = findSmpkEntry(unpacked.entries, mapPath);
+      if (!entry) throw new Error(`Map "${mapPath}" not found in SMPK.`);
+      const rawMap = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+      if (!validateMapAsset(rawMap)) throw new Error('Invalid map JSON schema.');
+      maps[rawMap.id || mapKey] = rawMap;
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'map',
+        id: mapKey,
+        path: mapPath,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  const mapIds = Object.keys(maps);
+  if (mapIds.length === 0) {
+    const issue: AssetIssue = {
+      severity: 'fatal',
+      category: 'map',
+      id: 'world_map',
+      path: manifest.map || sourceLabel,
+      message: 'No valid map files could be decoded from SMPK.',
+    };
+    logAssetIssue(issue);
+    issues.push(issue);
+    return {
+      assets: null,
+      config,
+      issues,
+      fatalError: `Fatal Map Error inside SMPK: no playable maps loaded.`,
+      sourceLabel,
+    };
+  }
+
+  const activeMapId =
+    manifest.defaultMap && maps[manifest.defaultMap] ? manifest.defaultMap : mapIds[0];
+  const map = maps[activeMapId];
+
+  const materials: Record<string, ModelMaterialDef> = {};
+  if (typeof manifest.materials === 'string' && manifest.materials.trim()) {
+    try {
+      const matEntry = findSmpkEntry(unpacked.entries, manifest.materials);
+      if (matEntry) {
+        const parsed = JSON.parse(decoder.decode(matEntry.bytes)) as unknown;
+        if (!validateMaterialsRecord(parsed)) throw new Error('Invalid materials JSON schema.');
+        Object.assign(materials, parsed);
+      }
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'material',
+        id: 'materials',
+        path: manifest.materials,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  const lightbars: Record<string, LightbarAssetDef> = {};
+  const vehicleDefs: Record<string, VehicleAssetDef> = {};
+  const textures: Record<string, ProceduralTextureAsset> = {};
+  const models: Record<string, ProceduralModelAsset> = {};
+  const audio: Record<string, ProceduralAudioAsset> = {};
+  const media: Record<string, ImportedMediaAsset> = {};
+
+  for (const [key, rawPath] of Object.entries(manifest.lightbars ?? {})) {
+    try {
+      const entry = findSmpkEntry(unpacked.entries, rawPath);
+      if (!entry) throw new Error('File not found in SMPK');
+      const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+      if (!validateLightbarAsset(parsed)) throw new Error('Invalid lightbar JSON schema');
+      lightbars[parsed.id || key] = parsed;
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'lightbar',
+        id: key,
+        path: rawPath,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  for (const [key, rawPath] of Object.entries(manifest.vehicles ?? {})) {
+    try {
+      const entry = findSmpkEntry(unpacked.entries, rawPath);
+      if (!entry) throw new Error('File not found in SMPK');
+      const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+      if (!validateVehicleAsset(parsed)) throw new Error('Invalid vehicle JSON schema');
+      vehicleDefs[parsed.id || key] = parsed;
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'vehicle',
+        id: key,
+        path: rawPath,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  for (const [key, rawPath] of Object.entries(manifest.models ?? {})) {
+    try {
+      const entry = findSmpkEntry(unpacked.entries, rawPath);
+      if (!entry) throw new Error('Model not found in SMPK');
+      const isBinaryModel = /\.bobj(\?.*)?$/i.test(rawPath) || entry.kind === 'bobj';
+      if (isBinaryModel || manifest.compiledAssets?.models?.[key]) {
+        const decoded = decodeBobjBinaryModel(entry.bytes);
+        models[key] = {
+          format: 'jdata-model-v2',
+          id: decoded.id || key,
+          seed: decoded.seed,
+          flags: decoded.flags,
+          materials: decoded.materials,
+          parts: [],
+          compiledUrl: rawPath,
+          compiledBinary: decoded,
+        };
+      } else {
+        const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+        if (!validateModelAsset(parsed)) throw new Error('Invalid model JSON schema');
+        models[key] = parsed;
+      }
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'model',
+        id: key,
+        path: rawPath,
+        message: `${err instanceof Error ? err.message : String(err)} (using magenta cube fallback)`,
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  await Promise.all([
+    Promise.all(
+      Object.entries(manifest.textures ?? {}).map(async ([key, rawPath]) => {
+        try {
+          const entry = findSmpkEntry(unpacked.entries, rawPath);
+          if (!entry) throw new Error('Texture not found in SMPK');
+          const compiledMeta = manifest.compiledAssets?.textures?.[key];
+          if (entry.rgba && entry.width && entry.height) {
+            const canvas = rgbaToCanvasElement(entry.rgba, entry.width, entry.height);
+            const extFmt = rawPath.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
+            textures[key] = {
+              format: 'jdata-texture-v2',
+              id: key,
+              seed: 1,
+              width: entry.width,
+              height: entry.height,
+              colorSpace: compiledMeta?.colorSpace ?? 'srgb',
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: rawPath,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              compiledImage: canvas,
+              repeat: compiledMeta?.repeat,
+              anisotropy: compiledMeta?.anisotropy,
+              layers: [],
+            };
+            return;
+          }
+          const isImageFile = /\.(png|webp|jpe?g)(\?.*)?$/i.test(rawPath) || entry.kind === 'texture';
+          if (isImageFile || compiledMeta) {
+            const extFmt = rawPath.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
+            const mime = entry.mimeType ?? (extFmt === 'webp' ? 'image/webp' : 'image/png');
+            const copy = new Uint8Array(entry.bytes.length);
+            copy.set(entry.bytes);
+            const objUrl = URL.createObjectURL(new Blob([copy], { type: mime }));
+            const img = await decodeImageElement(objUrl);
+            URL.revokeObjectURL(objUrl);
+            textures[key] = {
+              format: 'jdata-texture-v2',
+              id: key,
+              seed: 1,
+              width: compiledMeta?.width ?? (img.naturalWidth || img.width || 256),
+              height: compiledMeta?.height ?? (img.naturalHeight || img.height || 256),
+              colorSpace: compiledMeta?.colorSpace ?? 'srgb',
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: rawPath,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              compiledImage: img,
+              repeat: compiledMeta?.repeat,
+              anisotropy: compiledMeta?.anisotropy,
+              layers: [],
+            };
+            return;
+          }
+          const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+          if (!validateTextureAsset(parsed)) throw new Error('Invalid texture JSON schema');
+          textures[key] = parsed;
+        } catch (err) {
+          const issue: AssetIssue = {
+            severity: 'error',
+            category: 'texture',
+            id: key,
+            path: rawPath,
+            message: `${err instanceof Error ? err.message : String(err)} (using magenta fallback)`,
+          };
+          logAssetIssue(issue);
+          issues.push(issue);
+        }
+      }),
+    ),
+    Promise.all(
+      Object.entries(manifest.audio ?? {}).map(async ([key, rawPath]) => {
+        try {
+          const entry = findSmpkEntry(unpacked.entries, rawPath);
+          if (!entry) throw new Error('Audio not found in SMPK');
+          const isAudioFile = /\.(wav|mp3|ogg)(\?.*)?$/i.test(rawPath) || entry.kind === 'wav';
+          const compiledMeta = manifest.compiledAssets?.audio?.[key];
+          if (isAudioFile || compiledMeta) {
+            const extFmt = rawPath.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
+            const mediaItem = await createMediaAssetFromBytes(
+              `__zip_audio_${key}`,
+              'audio',
+              rawPath,
+              entry.bytes,
+              entry.mimeType,
+              `${key}.${extFmt}`,
+            );
+            media[mediaItem.id] = mediaItem;
+            audio[key] = {
+              format: 'jdata-audio-v2',
+              id: key,
+              seed: 1,
+              kind: compiledMeta?.kind ?? (key.startsWith('siren_') ? 'siren_sweep' : 'filtered_noise_burst'),
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: mediaItem.objectUrl,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              loopDurationSec: compiledMeta?.durationSec,
+              gain: compiledMeta?.gain ?? 0.35,
+            };
+            return;
+          }
+          const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+          if (!validateAudioAsset(parsed)) throw new Error('Invalid audio JSON schema');
+          audio[key] = parsed;
+        } catch (err) {
+          const issue: AssetIssue = {
+            severity: 'error',
+            category: 'audio',
+            id: key,
+            path: rawPath,
+            message: err instanceof Error ? err.message : String(err),
+          };
+          logAssetIssue(issue);
+          issues.push(issue);
+        }
+      }),
+    ),
+    Promise.all(
+      Object.entries(manifest.media ?? {}).map(async ([key, meta]) => {
+        try {
+          const entry = findSmpkEntry(unpacked.entries, meta.path);
+          if (!entry) throw new Error(`Media "${meta.path}" not found in SMPK`);
+          media[key] = await createMediaAssetFromBytes(
+            key,
+            meta.kind,
+            meta.path,
+            entry.bytes,
+            meta.mimeType,
+            meta.filename,
+          );
+        } catch (err) {
+          const issue: AssetIssue = {
+            severity: 'error',
+            category: 'media',
+            id: key,
+            path: meta.path,
+            message: err instanceof Error ? err.message : String(err),
+          };
+          logAssetIssue(issue);
+          issues.push(issue);
+        }
+      }),
+    ),
+  ]);
+
+  finalizeConfigNormalization(config, vehicleDefs, lightbars, map);
+  const ratioPct =
+    unpacked.totalRawBytes > 0
+      ? ((1 - unpacked.compressedBytes / unpacked.totalRawBytes) * 100).toFixed(1)
+      : '0.0';
+  simEventLog.info(
+    'asset',
+    'SMPK Pack Loaded',
+    `Loaded "${manifest.packName}" (${Math.round(unpacked.compressedBytes / 1024)} KB SMPK, ${ratioPct}% smaller than ${Math.round(unpacked.totalRawBytes / 1024)} KB raw).`,
+    sourceLabel,
+  );
+
+  return {
+    assets: {
+      manifest,
+      config,
+      activeMapId,
+      map,
+      maps,
+      materials,
+      lightbars,
+      vehicleDefs,
+      textures,
+      models,
+      audio,
+      media,
+      rawPackageFiles,
+    },
+    config,
+    issues,
+    fatalError: null,
+    sourceLabel: `SMPK (${manifest.packName} · ${Math.round(unpacked.compressedBytes / 1024)} KB)`,
+  };
+}
+
+export async function loadAssetBundleFromFile(file: File): Promise<AssetLoadResult> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (SmpkCodec.isSmpkBuffer(bytes)) {
+    return await loadAssetBundleFromSmpk(bytes, `SMPK: ${file.name}`);
+  }
+  return await loadJsonAssetBundleFromZip(file);
+}
+
+export async function exportAssetBundleToSmpk(assets: LoadedJsonAssets): Promise<{
+  bytes: Uint8Array;
+  totalRawBytes: number;
+  compressedBytes: number;
+}> {
+  syncMapOwnedConfig(assets.map, assets.config);
+  const encoder = new TextEncoder();
+  const smpkFiles: SmpkInputFile[] = [];
+
+  const allMaps: Record<string, CustomMapAsset> = {
+    ...assets.maps,
+    [assets.activeMapId || assets.map.id]: assets.map,
+  };
+  const primaryId =
+    assets.activeMapId || assets.map.id || Object.keys(allMaps)[0] || 'metro_default';
+
+  const mediaKeys = Object.keys(assets.media ?? {}).filter((k) => !k.startsWith('__zip_audio_'));
+  const hasMaterials = Object.keys(assets.materials ?? {}).length > 0;
+  const hasMedia = mediaKeys.length > 0;
+  const hasLightbars = Object.keys(assets.lightbars ?? {}).length > 0;
+  const hasVehicles = Object.keys(assets.vehicleDefs ?? {}).length > 0;
+
+  const packManifest: AssetManifest = {
+    formatVersion: assets.manifest.formatVersion || '1.5.0',
+    packName: assets.manifest.packName || 'metro_precinct_core',
+    formatType: 'compiled-pack',
+    config: 'config/engine_config.json',
+    map: `maps/${primaryId}.json`,
+    defaultMap: primaryId,
+    maps: {},
+    ...(hasMaterials ? { materials: 'config/materials.json' } : {}),
+    ...(hasLightbars ? { lightbars: {} } : {}),
+    ...(hasVehicles ? { vehicles: {} } : {}),
+    textures: {},
+    models: {},
+    audio: {},
+    compiledAssets: {
+      textures: {},
+      audio: {},
+      models: {},
+    },
+    ...(hasMedia ? { media: {} } : {}),
+  };
+
+  const exportedConfig: EngineConfigAsset = {
+    ...assets.config,
+    format: 'jdata-config-v3',
+    version: assets.manifest.formatVersion || '1.5.0',
+  };
+  smpkFiles.push({
+    path: packManifest.config,
+    kind: 'json',
+    bytes: encoder.encode(JSON.stringify(exportedConfig)),
+  });
+
+  for (const [id, mapAsset] of Object.entries(allMaps)) {
+    const rel = `maps/${id}.json`;
+    packManifest.maps![id] = rel;
+    smpkFiles.push({
+      path: rel,
+      kind: 'json',
+      bytes: encoder.encode(JSON.stringify({ ...mapAsset, format: 'jdata-map-v3' })),
+    });
+  }
+
+  if (hasMaterials && packManifest.materials) {
+    smpkFiles.push({
+      path: packManifest.materials,
+      kind: 'json',
+      bytes: encoder.encode(JSON.stringify(assets.materials)),
+    });
+  }
+
+  if (hasLightbars && packManifest.lightbars) {
+    for (const [id, lb] of Object.entries(assets.lightbars)) {
+      const rel = `lightbars/${id}.json`;
+      packManifest.lightbars[id] = rel;
+      smpkFiles.push({
+        path: rel,
+        kind: 'json',
+        bytes: encoder.encode(JSON.stringify({ ...lb, format: 'jdata-lightbar-v3' })),
+      });
+    }
+  }
+
+  if (hasVehicles && packManifest.vehicles) {
+    for (const [id, veh] of Object.entries(assets.vehicleDefs)) {
+      const rel = `vehicles/${id}.json`;
+      packManifest.vehicles[id] = rel;
+      smpkFiles.push({
+        path: rel,
+        kind: 'json',
+        bytes: encoder.encode(JSON.stringify({ ...veh, format: 'jdata-vehicle-v3' })),
+      });
+    }
+  }
+
+  for (const [id, model] of Object.entries(assets.models)) {
+    const rawBobj = assets.rawPackageFiles?.[`models/${id}.bobj`];
+    if (model.parts.length === 0 && rawBobj && rawBobj.length > 0) {
+      const rel = `models/${id}.bobj`;
+      packManifest.models[id] = rel;
+      const meta = assets.manifest.compiledAssets?.models?.[id];
+      if (meta) {
+        packManifest.compiledAssets!.models![id] = { ...meta, url: rel };
+      }
+      smpkFiles.push({
+        path: rel,
+        kind: 'bobj',
+        bytes: rawBobj,
+      });
+    } else {
+      const rel = `models/${id}.json`;
+      packManifest.models[id] = rel;
+      const { compiledBinary: _cb, compiledUrl: _cu, ...cleanModel } = model;
+      smpkFiles.push({
+        path: rel,
+        kind: 'json',
+        bytes: encoder.encode(JSON.stringify(cleanModel)),
+      });
+    }
+  }
+
+  for (const [id, tex] of Object.entries(assets.textures)) {
+    if (tex.layers.length === 0 && tex.compiledImage) {
+      const ext = tex.compiledFormat === 'webp' || tex.targetFormat === 'webp' ? 'webp' : 'png';
+      const rel = `textures/${id}.${ext}`;
+      packManifest.textures[id] = rel;
+      const cachedBytes = assets.rawPackageFiles?.[rel];
+      const extracted = await extractImageRgbaAndBlob(tex.compiledImage);
+      const fileBytes = cachedBytes ?? extracted?.pngBytes;
+      if (fileBytes) {
+        packManifest.compiledAssets!.textures![id] = {
+          url: rel,
+          format: cachedBytes ? ext : 'png',
+          width: extracted?.width ?? tex.width,
+          height: extracted?.height ?? tex.height,
+          colorSpace: tex.colorSpace,
+          repeat: tex.repeat,
+          anisotropy: tex.anisotropy,
+          byteSize: fileBytes.length,
+        };
+        smpkFiles.push({
+          path: rel,
+          kind: 'texture',
+          bytes: fileBytes,
+          rgba: extracted?.rgba,
+          width: extracted?.width ?? tex.width,
+          height: extracted?.height ?? tex.height,
+          mimeType: ext === 'webp' ? 'image/webp' : 'image/png',
+        });
+        continue;
+      }
+    }
+    const rel = `textures/${id}.json`;
+    packManifest.textures[id] = rel;
+    const { compiledImage: _ci, compiledUrl: _cu, compiledFormat: _cf, ...cleanTex } = tex;
+    smpkFiles.push({
+      path: rel,
+      kind: 'json',
+      bytes: encoder.encode(JSON.stringify(cleanTex)),
+    });
+  }
+
+  for (const [id, aud] of Object.entries(assets.audio)) {
+    const ext = aud.compiledFormat === 'mp3' || aud.targetFormat === 'mp3' ? 'mp3' : 'wav';
+    const relBin = `audio/${id}.${ext}`;
+    const hasJsonSource = Boolean(aud.siren || aud.chirp || aud.noiseBurst || aud.clip);
+    if (!hasJsonSource && aud.compiledUrl) {
+      let bytes = assets.rawPackageFiles?.[relBin];
+      if (!bytes) {
+        try {
+          const res = await fetch(aud.compiledUrl);
+          if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+        } catch {
+          bytes = undefined;
+        }
+      }
+      if (bytes && bytes.length > 0) {
+        packManifest.audio[id] = relBin;
+        packManifest.compiledAssets!.audio![id] = {
+          url: relBin,
+          format: ext,
+          kind: aud.kind,
+          gain: aud.gain,
+          durationSec: aud.loopDurationSec,
+          byteSize: bytes.length,
+        };
+        smpkFiles.push({
+          path: relBin,
+          kind: ext === 'wav' ? 'wav' : 'binary',
+          bytes,
+          mimeType: ext === 'mp3' ? 'audio/mpeg' : 'audio/wav',
+        });
+        continue;
+      }
+    }
+    const rel = `audio/${id}.json`;
+    packManifest.audio[id] = rel;
+    const { compiledUrl: _cu, compiledFormat: _cf, ...cleanAudio } = aud;
+    smpkFiles.push({
+      path: rel,
+      kind: 'json',
+      bytes: encoder.encode(JSON.stringify(cleanAudio)),
+    });
+  }
+
+  if (hasMedia && packManifest.media) {
+    for (const id of mediaKeys) {
+      const item = assets.media[id];
+      const safeName = (item.filename || `${id}.${item.kind === 'image' ? 'png' : 'wav'}`)
+        .replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const rel = item.path.startsWith('media/') ? item.path : `media/${safeName}`;
+      packManifest.media[id] = {
+        kind: item.kind,
+        path: rel,
+        mimeType: item.mimeType,
+        filename: item.filename,
+      };
+      smpkFiles.push({
+        path: rel,
+        kind: 'binary',
+        bytes: item.bytes,
+        mimeType: item.mimeType,
+      });
+    }
+  }
+
+  smpkFiles.push({
+    path: 'pack.json',
+    kind: 'json',
+    bytes: encoder.encode(JSON.stringify(packManifest)),
+  });
+
+  const packed = SmpkCodec.pack(smpkFiles, {
+    packName: packManifest.packName,
+    formatVersion: packManifest.formatVersion,
+  });
+
+  return {
+    bytes: packed.bytes,
+    totalRawBytes: packed.totalRawBytes,
+    compressedBytes: packed.compressedBytes,
+  };
 }

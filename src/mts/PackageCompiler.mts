@@ -12,6 +12,7 @@ import type {
 } from "../assets/assetTypes.ts";
 import AudioCompiler from "./AudioCompiler.mts";
 import BinaryModelCodec from "./BinaryModelCodec.mts";
+import SmpkCodec, { type SmpkInputFile } from "./SmpkCodec.mts";
 import TextureCompiler from "./TextureCompiler.mts";
 
 function resolvePublicAssetPath(publicDir: string, webPath: string): string {
@@ -39,6 +40,8 @@ export interface CompileStats {
 	modelCompressedBytes: number;
 	textureBytes: number;
 	audioBytes: number;
+	unpackedTotalBytes: number;
+	smpkBytes: number;
 }
 
 export class PackageCompiler {
@@ -51,7 +54,6 @@ export class PackageCompiler {
 		const sourceManifest = readJsonFile<AssetManifest>(manifestPath);
 
 		const packName = sourceManifest.packName || "metro_precinct_core";
-		const packWebRoot = `/packages/${packName}`;
 		const outRoot = path.resolve(publicDir, "packages", packName);
 
 		if (existsSync(outRoot)) {
@@ -67,19 +69,34 @@ export class PackageCompiler {
 		ensureDir(path.join(outRoot, "audio"));
 		ensureDir(path.join(outRoot, "media"));
 
+		const encoder = new TextEncoder();
+		const smpkFiles: SmpkInputFile[] = [];
+
 		// 1. Config
 		const configSrc = readJsonFile<EngineConfigAsset>(
 			resolvePublicAssetPath(publicDir, sourceManifest.config),
 		);
 		const configRel = "config/engine_config.json";
-		writeFileSync(path.join(outRoot, configRel), JSON.stringify(configSrc, null, "\t") + "\n", "utf8");
+		const configJsonText = JSON.stringify(configSrc, null, "\t") + "\n";
+		writeFileSync(path.join(outRoot, configRel), configJsonText, "utf8");
+		smpkFiles.push({
+			path: configRel,
+			kind: "json",
+			bytes: encoder.encode(configJsonText),
+		});
 
 		// 2. Materials (optional)
-		let materialsWebPath: string | undefined;
+		let materialsRelPath: string | undefined;
 		if (sourceManifest.materials) {
 			const matData = readFileSync(resolvePublicAssetPath(publicDir, sourceManifest.materials), "utf8");
-			writeFileSync(path.join(outRoot, "config", "materials.json"), matData, "utf8");
-			materialsWebPath = `${packWebRoot}/config/materials.json`;
+			const rel = "config/materials.json";
+			writeFileSync(path.join(outRoot, rel), matData, "utf8");
+			materialsRelPath = rel;
+			smpkFiles.push({
+				path: rel,
+				kind: "json",
+				bytes: encoder.encode(matData),
+			});
 		}
 
 		// 3. Maps
@@ -91,13 +108,15 @@ export class PackageCompiler {
 		);
 		for (const [id, webPath] of mapEntries) {
 			const mapDef = readJsonFile<CustomMapAsset>(resolvePublicAssetPath(publicDir, webPath));
-			const fileName = `${id}.json`;
-			writeFileSync(
-				path.join(outRoot, "maps", fileName),
-				JSON.stringify(mapDef),
-				"utf8",
-			);
-			compiledMaps[id] = `${packWebRoot}/maps/${fileName}`;
+			const rel = `maps/${id}.json`;
+			const jsonText = JSON.stringify(mapDef);
+			writeFileSync(path.join(outRoot, rel), jsonText, "utf8");
+			compiledMaps[id] = rel;
+			smpkFiles.push({
+				path: rel,
+				kind: "json",
+				bytes: encoder.encode(jsonText),
+			});
 		}
 		const defaultMapId =
 			sourceManifest.defaultMap && compiledMaps[sourceManifest.defaultMap]
@@ -108,18 +127,30 @@ export class PackageCompiler {
 		const compiledLightbars: Record<string, string> = {};
 		for (const [id, webPath] of Object.entries(sourceManifest.lightbars ?? {})) {
 			const lb = readJsonFile<LightbarAssetDef>(resolvePublicAssetPath(publicDir, webPath));
-			const fileName = `${id}.json`;
-			writeFileSync(path.join(outRoot, "lightbars", fileName), JSON.stringify(lb), "utf8");
-			compiledLightbars[id] = `${packWebRoot}/lightbars/${fileName}`;
+			const rel = `lightbars/${id}.json`;
+			const jsonText = JSON.stringify(lb);
+			writeFileSync(path.join(outRoot, rel), jsonText, "utf8");
+			compiledLightbars[id] = rel;
+			smpkFiles.push({
+				path: rel,
+				kind: "json",
+				bytes: encoder.encode(jsonText),
+			});
 		}
 
 		// 5. Vehicles
 		const compiledVehicles: Record<string, string> = {};
 		for (const [id, webPath] of Object.entries(sourceManifest.vehicles ?? {})) {
 			const veh = readJsonFile<VehicleAssetDef>(resolvePublicAssetPath(publicDir, webPath));
-			const fileName = `${id}.json`;
-			writeFileSync(path.join(outRoot, "vehicles", fileName), JSON.stringify(veh), "utf8");
-			compiledVehicles[id] = `${packWebRoot}/vehicles/${fileName}`;
+			const rel = `vehicles/${id}.json`;
+			const jsonText = JSON.stringify(veh);
+			writeFileSync(path.join(outRoot, rel), jsonText, "utf8");
+			compiledVehicles[id] = rel;
+			smpkFiles.push({
+				path: rel,
+				kind: "json",
+				bytes: encoder.encode(jsonText),
+			});
 		}
 
 		// 6. Media (pass-through binary assets if any)
@@ -132,13 +163,20 @@ export class PackageCompiler {
 				mediaBytesMap[id] = bytes;
 				const ext = path.extname(srcPath) || ".bin";
 				const outName = `${id}${ext}`;
-				writeFileSync(path.join(outRoot, "media", outName), bytes);
+				const rel = `media/${outName}`;
+				writeFileSync(path.join(outRoot, rel), bytes);
 				compiledMedia[id] = {
 					kind: entry.kind,
-					path: `${packWebRoot}/media/${outName}`,
+					path: rel,
 					mimeType: entry.mimeType,
 					filename: entry.filename ?? outName,
 				};
+				smpkFiles.push({
+					path: rel,
+					kind: "binary",
+					bytes,
+					mimeType: entry.mimeType,
+				});
 			}
 		}
 
@@ -152,15 +190,13 @@ export class PackageCompiler {
 				resolvePublicAssetPath(publicDir, webPath),
 			);
 			const result = TextureCompiler.compile(texDef);
-			const fileName = `${id}.${result.format}`;
-			const outPath = path.join(outRoot, "textures", fileName);
-			writeFileSync(outPath, result.bytes);
+			const rel = `textures/${id}.${result.format}`;
+			writeFileSync(path.join(outRoot, rel), result.bytes);
 			textureBytes += result.bytes.length;
 
-			const url = `${packWebRoot}/textures/${fileName}`;
-			compiledTexUrls[id] = url;
+			compiledTexUrls[id] = rel;
 			compiledTexMeta[id] = {
-				url,
+				url: rel,
 				format: result.format,
 				width: result.width,
 				height: result.height,
@@ -169,12 +205,22 @@ export class PackageCompiler {
 				anisotropy: texDef.anisotropy,
 				byteSize: result.bytes.length,
 			};
+			smpkFiles.push({
+				path: rel,
+				kind: "texture",
+				bytes: result.bytes,
+				rgba: result.rgba,
+				width: result.width,
+				height: result.height,
+				mimeType: result.format === "webp" ? "image/webp" : "image/png",
+			});
 		}
 
 		// 8. Compile Audio -> WAV / MP3
 		const compiledAudioUrls: Record<string, string> = {};
 		const compiledAudioMeta: NonNullable<AssetManifest["compiledAssets"]>["audio"] = {};
 		let audioBytes = 0;
+		const compiledWavCheck = new Map<string, Uint8Array>();
 
 		for (const [id, webPath] of Object.entries(sourceManifest.audio ?? {})) {
 			const audioDef = readJsonFile<ProceduralAudioAsset>(
@@ -185,15 +231,13 @@ export class PackageCompiler {
 					? mediaBytesMap[audioDef.clip.mediaId]
 					: undefined;
 			const result = AudioCompiler.compile(audioDef, mediaRaw);
-			const fileName = `${id}.${result.format}`;
-			const outPath = path.join(outRoot, "audio", fileName);
-			writeFileSync(outPath, result.bytes);
+			const rel = `audio/${id}.${result.format}`;
+			writeFileSync(path.join(outRoot, rel), result.bytes);
 			audioBytes += result.bytes.length;
 
-			const url = `${packWebRoot}/audio/${fileName}`;
-			compiledAudioUrls[id] = url;
+			compiledAudioUrls[id] = rel;
 			compiledAudioMeta[id] = {
-				url,
+				url: rel,
 				format: result.format,
 				kind: audioDef.kind,
 				gain: audioDef.gain,
@@ -201,6 +245,15 @@ export class PackageCompiler {
 				loop: result.loop,
 				byteSize: result.bytes.length,
 			};
+			if (result.format === "wav") {
+				compiledWavCheck.set(rel, result.bytes);
+			}
+			smpkFiles.push({
+				path: rel,
+				kind: result.format === "wav" ? "wav" : "binary",
+				bytes: result.bytes,
+				mimeType: result.format === "mp3" ? "audio/mpeg" : "audio/wav",
+			});
 		}
 
 		// 9. Compile Models -> Huffman-coded Binary OBJ (.bobj)
@@ -214,41 +267,43 @@ export class PackageCompiler {
 				resolvePublicAssetPath(publicDir, webPath),
 			);
 			const encoded = BinaryModelCodec.encodeAsset(modelDef);
-			// Verify round-trip integrity at compile time
 			const decoded = BinaryModelCodec.decode(encoded.bytes);
 			if (decoded.id !== modelDef.id) {
 				throw new Error(`Model round-trip verification failed for ${id}`);
 			}
 
-			const fileName = `${id}.bobj`;
-			const outPath = path.join(outRoot, "models", fileName);
-			writeFileSync(outPath, encoded.bytes);
+			const rel = `models/${id}.bobj`;
+			writeFileSync(path.join(outRoot, rel), encoded.bytes);
 
 			modelRawBytes += encoded.rawBytes;
 			modelCompressedBytes += encoded.compressedBytes;
 
-			const url = `${packWebRoot}/models/${fileName}`;
-			compiledModelUrls[id] = url;
+			compiledModelUrls[id] = rel;
 			compiledModelMeta[id] = {
-				url,
+				url: rel,
 				format: "bobj",
 				rawBytes: encoded.rawBytes,
 				compressedBytes: encoded.compressedBytes,
 				vertexCount: encoded.vertexCount,
 				triangleCount: encoded.triangleCount,
 			};
+			smpkFiles.push({
+				path: rel,
+				kind: "bobj",
+				bytes: encoded.bytes,
+			});
 		}
 
-		// 10. Emit compiled pack manifest
+		// 10. Emit portable compiled pack manifest (all relative paths)
 		const packManifest: AssetManifest = {
 			formatVersion: sourceManifest.formatVersion,
 			packName,
 			formatType: "compiled-pack",
-			config: `${packWebRoot}/${configRel}`,
+			config: configRel,
 			map: compiledMaps[defaultMapId] ?? Object.values(compiledMaps)[0],
 			defaultMap: defaultMapId,
 			maps: compiledMaps,
-			materials: materialsWebPath,
+			materials: materialsRelPath,
 			lightbars: compiledLightbars,
 			vehicles: compiledVehicles,
 			textures: compiledTexUrls,
@@ -262,11 +317,42 @@ export class PackageCompiler {
 			media: Object.keys(compiledMedia).length > 0 ? compiledMedia : undefined,
 		};
 
-		writeFileSync(
-			path.join(outRoot, "pack.json"),
-			JSON.stringify(packManifest, null, "\t") + "\n",
-			"utf8",
-		);
+		const packJsonText = JSON.stringify(packManifest, null, "\t") + "\n";
+		writeFileSync(path.join(outRoot, "pack.json"), packJsonText, "utf8");
+		smpkFiles.push({
+			path: "pack.json",
+			kind: "json",
+			bytes: encoder.encode(packJsonText),
+		});
+
+		// 11. Emit experimental compressed single-file binary package (pack.smpk)
+		const smpkResult = SmpkCodec.pack(smpkFiles, {
+			packName,
+			formatVersion: sourceManifest.formatVersion,
+		});
+		const smpkPath = path.join(outRoot, "pack.smpk");
+		writeFileSync(smpkPath, smpkResult.bytes);
+
+		// Verify round-trip extraction integrity at compile time
+		const unpacked = SmpkCodec.unpack(smpkResult.bytes);
+		if (unpacked.entries.size !== smpkFiles.length) {
+			throw new Error(`SMPK entry count mismatch: expected ${smpkFiles.length}, got ${unpacked.entries.size}`);
+		}
+		const restoredPackEntry = unpacked.entries.get("pack.json");
+		if (!restoredPackEntry) {
+			throw new Error("SMPK verification failed: missing pack.json");
+		}
+		for (const [wavPath, expectedWav] of compiledWavCheck.entries()) {
+			const restored = unpacked.entries.get(wavPath);
+			if (!restored || restored.bytes.length !== expectedWav.length) {
+				throw new Error(`SMPK WAV round-trip mismatch on ${wavPath}`);
+			}
+			for (let i = 0; i < expectedWav.length; i++) {
+				if (restored.bytes[i] !== expectedWav[i]) {
+					throw new Error(`SMPK WAV byte mismatch on ${wavPath} at byte ${i}`);
+				}
+			}
+		}
 
 		return {
 			packName,
@@ -278,6 +364,8 @@ export class PackageCompiler {
 			modelCompressedBytes,
 			textureBytes,
 			audioBytes,
+			unpackedTotalBytes: smpkResult.totalRawBytes,
+			smpkBytes: smpkResult.compressedBytes,
 		};
 	}
 }

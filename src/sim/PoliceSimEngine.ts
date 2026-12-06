@@ -369,7 +369,7 @@ export class PoliceSimEngine {
       this.applyAssetLoadResult(initialAssetResult);
     } else {
       this.emitSnapshot();
-      void loadJsonAssetBundle('/packages/metro_precinct_core/pack.json').then((res) => {
+      void loadJsonAssetBundle('packages/metro_precinct_core/pack.smpk').then((res) => {
         if (!this.disposed) {
           this.applyAssetLoadResult(res);
         }

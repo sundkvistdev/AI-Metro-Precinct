@@ -14,6 +14,7 @@ export interface AssetManagerPaneProps {
   busy: boolean;
   onLoadZipPack: (file: File) => void;
   onExportZipPack: () => void;
+  onExportSmpkPack?: () => void;
   onReloadDefaultPack: () => void;
   onOpenErrorDialog: () => void;
 }
@@ -33,6 +34,7 @@ export const AssetManagerPane: React.FC<AssetManagerPaneProps> = ({
   busy,
   onLoadZipPack,
   onExportZipPack,
+  onExportSmpkPack,
   onReloadDefaultPack,
   onOpenErrorDialog,
 }) => {
@@ -120,7 +122,7 @@ export const AssetManagerPane: React.FC<AssetManagerPaneProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".zip"
+        accept=".smpk,.zip"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -170,8 +172,24 @@ export const AssetManagerPane: React.FC<AssetManagerPaneProps> = ({
           }`}
         >
           <FolderArchive className="h-3.5 w-3.5" />
-          Load ZIP
+          Load SMPK / ZIP
         </button>
+
+        {onExportSmpkPack && (
+          <button
+            type="button"
+            disabled={busy || !loadedAssets}
+            onClick={onExportSmpkPack}
+            className={`flex items-center justify-center gap-1 border px-2 py-1.5 font-medium whitespace-nowrap shrink-0 rounded-none ${
+              busy || !loadedAssets
+                ? 'border-zinc-600 bg-zinc-700/50 text-zinc-500 cursor-not-allowed'
+                : 'border-emerald-400/70 bg-emerald-700/70 text-emerald-50 hover:bg-emerald-600/80 cursor-pointer'
+            }`}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export SMPK
+          </button>
+        )}
 
         <button
           type="button"
@@ -184,7 +202,7 @@ export const AssetManagerPane: React.FC<AssetManagerPaneProps> = ({
           }`}
         >
           <Download className="h-3.5 w-3.5" />
-          Export V3 ZIP
+          Export ZIP
         </button>
 
         <button
@@ -205,7 +223,7 @@ export const AssetManagerPane: React.FC<AssetManagerPaneProps> = ({
           type="button"
           disabled={issueCount === 0}
           onClick={onOpenErrorDialog}
-          className={`flex items-center justify-center gap-1 border px-2 py-1.5 font-medium whitespace-nowrap shrink-0 rounded-none ${
+          className={`col-span-2 flex items-center justify-center gap-1 border px-2 py-1.5 font-medium whitespace-nowrap shrink-0 rounded-none ${
             issueCount > 0
               ? 'border-amber-400/70 bg-amber-600/30 text-amber-200 hover:bg-amber-600/45 cursor-pointer'
               : 'border-zinc-600 bg-zinc-800/60 text-zinc-500 cursor-not-allowed'

@@ -151,7 +151,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".zip"
+        accept=".smpk,.zip"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -370,7 +370,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       className="flex items-center justify-center gap-1.5 border border-zinc-500 bg-zinc-700 px-2 py-1.5 text-zinc-100 hover:bg-zinc-600 cursor-pointer whitespace-nowrap rounded-none"
                     >
                       <FolderArchive className="h-3.5 w-3.5" />
-                      Load Pack ZIP
+                      Load SMPK / ZIP
                     </button>
                     <button
                       type="button"

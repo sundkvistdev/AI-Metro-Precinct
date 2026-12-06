@@ -40,6 +40,7 @@ export interface DevToolsPaneProps {
   controller: DevEditorController | null;
   state: DevEditorState | null;
   onExportZipPack?: () => void;
+  onExportSmpkPack?: () => void;
   onOpenValidator?: () => void;
   onApplyLightbarToFleet?: (lightbarId: string) => void;
 }
@@ -68,6 +69,7 @@ export const DevToolsPane: React.FC<DevToolsPaneProps> = ({
   controller,
   state,
   onExportZipPack,
+  onExportSmpkPack,
   onOpenValidator,
   onApplyLightbarToFleet,
 }) => {
@@ -210,6 +212,18 @@ export const DevToolsPane: React.FC<DevToolsPaneProps> = ({
             <Save className="h-3 w-3" />
             Save All
           </button>
+
+          {onExportSmpkPack && (
+            <button
+              type="button"
+              onClick={onExportSmpkPack}
+              title="Export Portable Compressed SMPK Archive"
+              className="flex items-center gap-1 border border-emerald-500/60 bg-emerald-700/70 px-2 py-0.5 text-[10px] font-medium text-emerald-50 hover:bg-emerald-600/80 cursor-pointer whitespace-nowrap rounded-none"
+            >
+              <Download className="h-3 w-3" />
+              SMPK
+            </button>
+          )}
 
           {onExportZipPack && (
             <button

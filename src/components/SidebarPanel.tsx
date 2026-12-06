@@ -87,6 +87,7 @@ export interface SidebarPanelProps {
   onSetMaxPhysicsParts: (limit: number) => void;
   onLoadZipPack: (file: File) => void;
   onExportZipPack: () => void;
+  onExportSmpkPack?: () => void;
   onReloadDefaultPack: () => void;
   onOpenErrorDialog: () => void;
   onOpenValidator: () => void;
@@ -200,6 +201,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
     onSetMaxPhysicsParts,
     onLoadZipPack,
     onExportZipPack,
+    onExportSmpkPack,
     onReloadDefaultPack,
     onOpenErrorDialog,
     onOpenValidator,
@@ -1221,6 +1223,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                   busy={assetBusy}
                   onLoadZipPack={onLoadZipPack}
                   onExportZipPack={onExportZipPack}
+                  onExportSmpkPack={onExportSmpkPack}
                   onReloadDefaultPack={onReloadDefaultPack}
                   onOpenErrorDialog={onOpenErrorDialog}
                 />
@@ -1233,6 +1236,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                 <DevToolsPane
                   {...devTools}
                   onExportZipPack={onExportZipPack}
+                  onExportSmpkPack={onExportSmpkPack}
                   onOpenValidator={onOpenValidator}
                   onApplyLightbarToFleet={onSetLightbarById}
                 />
