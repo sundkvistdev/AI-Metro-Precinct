@@ -176,6 +176,7 @@ export class SimCameraController {
     dt: number,
     selectedUnit: PoliceUnit | undefined,
     officersById?: Map<string, OfficerActor>,
+    focusedOfficer?: OfficerActor,
   ): void {
     if (this.appliedShake.lengthSq() > 0) {
       this.camera.position.sub(this.appliedShake);
@@ -291,13 +292,13 @@ export class SimCameraController {
       return;
     }
 
-    if (!selectedUnit) {
+    if (!selectedUnit && !(this.mode === CameraMode.FollowUnit && focusedOfficer)) {
       this.controls.update();
       this.applyCameraShake(dt);
       return;
     }
 
-    if (this.mode === CameraMode.RearLightbar) {
+    if (this.mode === CameraMode.RearLightbar && selectedUnit) {
       const fwdX = Math.sin(selectedUnit.yaw);
       const fwdZ = Math.cos(selectedUnit.yaw);
       const latX = Math.cos(selectedUnit.yaw) * selectedUnit.lateralOffset;
@@ -321,9 +322,17 @@ export class SimCameraController {
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoal.z, lambda, dt);
       this.cameraNeedsSnap = false;
     } else if (this.mode === CameraMode.FollowUnit) {
-      let focusX = selectedUnit.pos.x;
-      let focusZ = selectedUnit.pos.z;
-      if (!selectedUnit.mounted && officersById) {
+      let focusX = selectedUnit?.pos.x ?? focusedOfficer?.pos.x ?? 0;
+      let focusZ = selectedUnit?.pos.z ?? focusedOfficer?.pos.z ?? 0;
+      if (focusedOfficer) {
+        if (focusedOfficer.boardingState === 'seated' && selectedUnit) {
+          focusX = selectedUnit.pos.x;
+          focusZ = selectedUnit.pos.z;
+        } else {
+          focusX = focusedOfficer.pos.x;
+          focusZ = focusedOfficer.pos.z;
+        }
+      } else if (selectedUnit && !selectedUnit.mounted && officersById) {
         const crew = resolveUnitOfficers(selectedUnit, officersById).filter(
           (o) => o.boardingState === 'dismounted',
         );
@@ -343,8 +352,9 @@ export class SimCameraController {
       this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, _targetGoal.z, lambda, dt);
 
       if (this.cameraNeedsSnap) {
-        const fwdX = Math.sin(selectedUnit.yaw);
-        const fwdZ = Math.cos(selectedUnit.yaw);
+        const refYaw = selectedUnit?.yaw ?? focusedOfficer?.yaw ?? 0;
+        const fwdX = Math.sin(refYaw);
+        const fwdZ = Math.cos(refYaw);
         this.camera.position.set(focusX - fwdX * 14 + 5, 9.5, focusZ - fwdZ * 14 + 5);
         this.cameraNeedsSnap = false;
       } else if (!this.userOrbiting) {

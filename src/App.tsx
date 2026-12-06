@@ -35,6 +35,7 @@ type ScreenState = 'menu' | 'playing' | 'exited';
 
 const INITIAL_SNAPSHOT: SimSnapshot = {
   units: [],
+  officers: [],
   activeCrimes: [],
   neutralizedCount: 0,
   casualtyCount: 0,
@@ -45,6 +46,7 @@ const INITIAL_SNAPSHOT: SimSnapshot = {
   pedestrianCount: 0,
   activeNailMats: 0,
   selectedUnitId: 'unit-1',
+  selectedOfficerId: null,
   lightbarMode: LightbarMode.LED,
   activeLightbarId: 'led_array',
   availableLightbars: [],
@@ -369,6 +371,10 @@ export default function App() {
     engineRef.current?.selectUnit(id);
   }, []);
 
+  const handleSelectOfficer = useCallback((id: string) => {
+    engineRef.current?.selectOfficer(id);
+  }, []);
+
   const handleSetUnitBaseColor = useCallback((unitId: string, colorHex: number) => {
     engineRef.current?.setUnitBaseColor(unitId, colorHex);
   }, []);
@@ -602,6 +608,7 @@ export default function App() {
             onToggleMinimizePane={handleToggleMinimizePane}
             onFocusPane={handleFocusPane}
             onSelectUnit={handleSelectUnit}
+            onSelectOfficer={handleSelectOfficer}
             onSetUnitBaseColor={handleSetUnitBaseColor}
             onSetLightbarById={handleSetLightbarById}
             onSetSirenPattern={handleSetSirenPattern}

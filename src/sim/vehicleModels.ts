@@ -49,8 +49,15 @@ export interface LightbarRig {
   headlightRightDetached: boolean;
   taillightLeftDetached: boolean;
   taillightRightDetached: boolean;
-  redPointLight: THREE.PointLight;
-  bluePointLight: THREE.PointLight;
+  pointLightState: {
+    leftColor: number;
+    rightColor: number;
+    range: number;
+    leftIntensity: number;
+    rightIntensity: number;
+    leftOffset: THREE.Vector3;
+    rightOffset: THREE.Vector3;
+  };
   cookieLeft: THREE.Mesh;
   cookieRight: THREE.Mesh;
   ledLeftPods: THREE.Mesh[];
@@ -129,12 +136,40 @@ export interface HumanoidRig {
 }
 
 const liveryTexCache = new Map<string, THREE.CanvasTexture>();
+const sharedGeoCache = new Map<string, THREE.BufferGeometry>();
+const sharedMatCache = new Map<string, THREE.Material>();
+
+function getCachedGeo(key: string, createFn: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let g = sharedGeoCache.get(key);
+  if (!g) {
+    g = createFn();
+    g.userData.sharedGeo = true;
+    sharedGeoCache.set(key, g);
+  }
+  return g;
+}
+
+function getCachedMat<T extends THREE.Material>(key: string, createFn: () => T): T {
+  let m = sharedMatCache.get(key) as T | undefined;
+  if (!m) {
+    m = createFn();
+    m.userData.sharedMat = true;
+    sharedMatCache.set(key, m);
+  }
+  return m;
+}
 
 export function disposeLiveryTextureCache(): void {
   for (const tex of liveryTexCache.values()) {
     tex.dispose();
   }
   liveryTexCache.clear();
+  for (const [k, m] of sharedMatCache.entries()) {
+    if (k.startsWith('texmat:') || k.startsWith('shadowmat:')) {
+      m.dispose();
+      sharedMatCache.delete(k);
+    }
+  }
 }
 
 function makeHaloSprite(
@@ -303,8 +338,9 @@ function attachLiveryDecals(
       : getLiveryStripeTexture(livery, unitNumber);
   const roofTex = getRoofCallsignTexture(livery, unitNumber);
   const chevronTex = getRearChevronTexture(livery);
+  const callsign = unitCallsignNum(livery, unitNumber);
 
-  const stripeMat = new THREE.MeshStandardMaterial({
+  const stripeMat = getCachedMat(`texmat:stripe:${livery.id}:${callsign}:${textures.byId[customStripeKey] ? 'custom' : 'gen'}`, () => new THREE.MeshStandardMaterial({
     map: stripeTex,
     transparent: true,
     alphaTest: 0.04,
@@ -312,9 +348,9 @@ function attachLiveryDecals(
     metalness: 0.15,
     polygonOffset: true,
     polygonOffsetFactor: -1,
-  });
+  }));
 
-  const sideGeo = new THREE.PlaneGeometry(chassis.stripeW, chassis.stripeH);
+  const sideGeo = getCachedGeo(`plane:${chassis.stripeW}:${chassis.stripeH}`, () => new THREE.PlaneGeometry(chassis.stripeW, chassis.stripeH));
   const sideL = new THREE.Mesh(sideGeo, stripeMat);
   sideL.position.set(chassis.sideDecalX, chassis.sideDecalY, chassis.sideDecalZ);
   sideL.rotation.y = Math.PI / 2;
@@ -324,27 +360,27 @@ function attachLiveryDecals(
   sideR.rotation.y = -Math.PI / 2;
 
   const roofPlate = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.18, 0.95),
-    new THREE.MeshStandardMaterial({
+    getCachedGeo('plane:1.18:0.95', () => new THREE.PlaneGeometry(1.18, 0.95)),
+    getCachedMat(`texmat:roof:${livery.id}:${callsign}`, () => new THREE.MeshStandardMaterial({
       map: roofTex,
       roughness: 0.42,
       metalness: 0.08,
       polygonOffset: true,
       polygonOffsetFactor: -1,
-    }),
+    })),
   );
   roofPlate.rotation.x = -Math.PI / 2;
   roofPlate.position.set(0, chassis.roofPlateY, chassis.roofPlateZ);
 
   const rearPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.58, 0.24),
-    new THREE.MeshStandardMaterial({
+    getCachedGeo('plane:1.58:0.24', () => new THREE.PlaneGeometry(1.58, 0.24)),
+    getCachedMat(`texmat:chevron:${livery.id}`, () => new THREE.MeshStandardMaterial({
       map: chevronTex,
       roughness: 0.36,
       metalness: 0.12,
       polygonOffset: true,
       polygonOffsetFactor: -1,
-    }),
+    })),
   );
   rearPanel.rotation.y = Math.PI;
   rearPanel.position.set(0, chassis.rearChevronY, chassis.rearChevronZ);
@@ -534,30 +570,33 @@ export function createPoliceCruiser(
   haloHeadRight.position.set(-0.68, headY - 0.12, headZ);
   bodyGroup.add(haloHeadLeft, haloHeadRight);
 
-  const shadowGeo = new THREE.PlaneGeometry(chassis.shadowSize[0], chassis.shadowSize[1]);
-  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowGeo = getCachedGeo(`shadow:${chassis.shadowSize[0]}:${chassis.shadowSize[1]}`, () => {
+    const g = new THREE.PlaneGeometry(chassis.shadowSize[0], chassis.shadowSize[1]);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  });
   const shadowPlane = new THREE.Mesh(
     shadowGeo,
-    new THREE.MeshBasicMaterial({
+    getCachedMat('shadowmat:vehicle_0.68', () => new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
       depthWrite: false,
       opacity: 0.68,
-    }),
+    })),
   );
   shadowPlane.position.y = chassis.shadowY;
   root.add(shadowPlane);
 
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = getCachedMat('lb:trim', () => new THREE.MeshStandardMaterial({
     color: 0x1e242d,
     roughness: 0.76,
     metalness: 0.25,
-  });
-  const chromeMat = new THREE.MeshStandardMaterial({
+  }));
+  const chromeMat = getCachedMat('lb:chrome', () => new THREE.MeshStandardMaterial({
     color: 0xd1d8e0,
     roughness: 0.22,
     metalness: 0.9,
-  });
+  }));
 
   const [lbX, lbY, lbZ] = chassis.lightbarPos;
   const lbGroup = new THREE.Group();
@@ -569,14 +608,14 @@ export function createPoliceCruiser(
   standardShellGroup.name = 'lightbar_standard_shell';
   lbGroup.add(standardShellGroup);
 
-  const mountGeo = new THREE.BoxGeometry(0.14, 0.08, 0.24);
+  const mountGeo = getCachedGeo('box:0.14:0.08:0.24', () => new THREE.BoxGeometry(0.14, 0.08, 0.24));
   const mountL = new THREE.Mesh(mountGeo, trimMat);
   mountL.position.set(0.54, -0.02, 0);
   const mountR = new THREE.Mesh(mountGeo, trimMat);
   mountR.position.set(-0.54, -0.02, 0);
-  const basePlate = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.04, 0.34), trimMat);
+  const basePlate = new THREE.Mesh(getCachedGeo('box:1.48:0.04:0.34', () => new THREE.BoxGeometry(1.48, 0.04, 0.34)), trimMat);
   basePlate.position.set(0, 0.03, 0);
-  const centerHousing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.34), trimMat);
+  const centerHousing = new THREE.Mesh(getCachedGeo('box:0.28:0.13:0.34', () => new THREE.BoxGeometry(0.28, 0.13, 0.34)), trimMat);
   centerHousing.position.set(0, 0.1, 0);
   standardShellGroup.add(mountL, mountR, basePlate, centerHousing);
 
@@ -604,7 +643,7 @@ export function createPoliceCruiser(
     clearcoat: 0.55,
     clearcoatRoughness: 0.35,
   });
-  const centerLensMat = new THREE.MeshPhysicalMaterial({
+  const centerLensMat = getCachedMat('lb:centerLens', () => new THREE.MeshPhysicalMaterial({
     color: 0xdbe3ec,
     roughness: 0.46,
     metalness: 0.02,
@@ -613,15 +652,16 @@ export function createPoliceCruiser(
     depthWrite: false,
     clearcoat: 0.5,
     clearcoatRoughness: 0.35,
-  });
+  }));
 
-  const leftDome = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.32), leftLensMat);
+  const domeSideGeo = getCachedGeo('box:0.58:0.14:0.32', () => new THREE.BoxGeometry(0.58, 0.14, 0.32));
+  const leftDome = new THREE.Mesh(domeSideGeo, leftLensMat);
   leftDome.position.set(0.45, 0.11, 0);
   leftDome.renderOrder = 3;
-  const rightDome = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.32), rightLensMat);
+  const rightDome = new THREE.Mesh(domeSideGeo, rightLensMat);
   rightDome.position.set(-0.45, 0.11, 0);
   rightDome.renderOrder = 3;
-  const centerDome = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.32), centerLensMat);
+  const centerDome = new THREE.Mesh(getCachedGeo('box:0.28:0.14:0.32', () => new THREE.BoxGeometry(0.28, 0.14, 0.32)), centerLensMat);
   centerDome.position.set(0, 0.11, 0);
   centerDome.renderOrder = 3;
   standardShellGroup.add(leftDome, rightDome, centerDome);
@@ -629,7 +669,7 @@ export function createPoliceCruiser(
   const ledLeftPods: THREE.Mesh[] = [];
   const ledRightPods: THREE.Mesh[] = [];
   const ledCenterPods: THREE.Mesh[] = [];
-  const ledPodGeo = new THREE.BoxGeometry(0.14, 0.065, 0.24);
+  const ledPodGeo = getCachedGeo('box:0.14:0.065:0.24', () => new THREE.BoxGeometry(0.14, 0.065, 0.24));
 
   for (const offset of [0.28, 0.46, 0.64]) {
     const podL = new THREE.Mesh(
@@ -659,9 +699,10 @@ export function createPoliceCruiser(
     ledRightPods.push(podR);
   }
 
+  const ledCenterPodGeo = getCachedGeo('box:0.1:0.06:0.24', () => new THREE.BoxGeometry(0.1, 0.06, 0.24));
   for (const offset of [-0.07, 0.07]) {
     const podC = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.06, 0.24),
+      ledCenterPodGeo,
       new THREE.MeshStandardMaterial({
         color: 0xf8fafc,
         emissive: 0xffffff,
@@ -674,7 +715,7 @@ export function createPoliceCruiser(
     ledCenterPods.push(podC);
   }
 
-  const halogenGeo = new THREE.SphereGeometry(0.058, 12, 10);
+  const halogenGeo = getCachedGeo('sph:0.058:12:10', () => new THREE.SphereGeometry(0.058, 12, 10));
   const halogenLeftBulb = new THREE.Mesh(
     halogenGeo,
     new THREE.MeshStandardMaterial({ color: 0xff6b4a, emissive: 0xff2b1a, emissiveIntensity: 0.1 }),
@@ -694,22 +735,20 @@ export function createPoliceCruiser(
   halogenCenterBulb.position.set(0, 0.105, 0);
   standardShellGroup.add(halogenLeftBulb, halogenRightBulb, halogenCenterBulb);
 
+  const rotatorDishGeo = getCachedGeo('rot_dish', () => new THREE.CylinderGeometry(0.058, 0.062, 0.092, 12, 1, true, 0, Math.PI));
+  const rotatorBulbGeo = getCachedGeo('sph:0.026:8:8', () => new THREE.SphereGeometry(0.026, 8, 8));
+  const rotatorBulbMat = getCachedMat('lb:rotatorBulb', () => new THREE.MeshBasicMaterial({ color: 0xfff7ed }));
+
   const buildRotator = (parent: THREE.Group, xPos: number, yPos = 0.105, zPos = 0): THREE.Group => {
     const rot = new THREE.Group();
     rot.position.set(xPos, yPos, zPos);
 
-    const dish = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.058, 0.062, 0.092, 12, 1, true, 0, Math.PI),
-      chromeMat,
-    );
+    const dish = new THREE.Mesh(rotatorDishGeo, chromeMat);
     dish.rotation.z = Math.PI / 2;
     dish.rotation.y = Math.PI / 2;
     rot.add(dish);
 
-    const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.026, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfff7ed }),
-    );
+    const bulb = new THREE.Mesh(rotatorBulbGeo, rotatorBulbMat);
     bulb.position.z = 0.022;
     rot.add(bulb);
 
@@ -727,13 +766,14 @@ export function createPoliceCruiser(
   vectorPodsGroup.visible = false;
   lbGroup.add(vectorPodsGroup);
 
-  const vFrameL = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.04, 0.12), trimMat);
+  const vFrameGeo = getCachedGeo('box:0.76:0.04:0.12', () => new THREE.BoxGeometry(0.76, 0.04, 0.12));
+  const vFrameL = new THREE.Mesh(vFrameGeo, trimMat);
   vFrameL.position.set(0.35, 0.03, 0.04);
   vFrameL.rotation.y = -0.34;
-  const vFrameR = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.04, 0.12), trimMat);
+  const vFrameR = new THREE.Mesh(vFrameGeo, trimMat);
   vFrameR.position.set(-0.35, 0.03, 0.04);
   vFrameR.rotation.y = 0.34;
-  const advisorHousing = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.07, 0.1), trimMat);
+  const advisorHousing = new THREE.Mesh(getCachedGeo('box:1.36:0.07:0.1', () => new THREE.BoxGeometry(1.36, 0.07, 0.1)), trimMat);
   advisorHousing.position.set(0, 0.05, -0.18);
   vectorPodsGroup.add(vFrameL, vFrameR, advisorHousing);
 
@@ -744,24 +784,27 @@ export function createPoliceCruiser(
     { x: -0.34, z: 0.06, color: 0x2558c9, emissive: 0x2070ff },
     { x: -0.66, z: -0.06, color: 0x2558c9, emissive: 0x2070ff },
   ];
+  const vectorPodHousingGeo = getCachedGeo('cyl:0.11:0.12:0.04:10', () => new THREE.CylinderGeometry(0.11, 0.12, 0.04, 10));
+  const vectorDomeGeo = getCachedGeo('cyl:0.095:0.105:0.12:10', () => new THREE.CylinderGeometry(0.095, 0.105, 0.12, 10));
+  const vectorBulbGeo = getCachedGeo('sph:0.06:10:8', () => new THREE.SphereGeometry(0.06, 10, 8));
   const vectorPodBulbs: THREE.Mesh[] = [];
   for (const cfg of vectorPodConfigs) {
-    const podHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.04, 10), trimMat);
+    const podHousing = new THREE.Mesh(vectorPodHousingGeo, trimMat);
     podHousing.position.set(cfg.x, 0.06, cfg.z);
     const dome = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095, 0.105, 0.12, 10),
-      new THREE.MeshPhysicalMaterial({
+      vectorDomeGeo,
+      getCachedMat(`lb:vecDome:${cfg.color}`, () => new THREE.MeshPhysicalMaterial({
         color: cfg.color,
         transparent: true,
         opacity: 0.72,
         depthWrite: false,
         clearcoat: 0.65,
-      }),
+      })),
     );
     dome.position.set(cfg.x, 0.13, cfg.z);
     dome.renderOrder = 3;
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.06, 10, 8),
+      vectorBulbGeo,
       new THREE.MeshStandardMaterial({
         color: cfg.color,
         emissive: cfg.emissive,
@@ -773,12 +816,13 @@ export function createPoliceCruiser(
     vectorPodBulbs.push(bulb);
   }
 
+  const trafficAdvisorGeo = getCachedGeo('box:0.13:0.045:0.03', () => new THREE.BoxGeometry(0.13, 0.045, 0.03));
   const trafficAdvisorBulbs: THREE.Mesh[] = [];
   for (let i = 0; i < 7; i++) {
     const ax = (i - 3) * 0.18;
     const isEnd = i === 0 || i === 6;
     const bulb = new THREE.Mesh(
-      new THREE.BoxGeometry(0.13, 0.045, 0.03),
+      trafficAdvisorGeo,
       new THREE.MeshStandardMaterial({
         color: isEnd ? (i === 0 ? 0xef4444 : 0x3b82f6) : 0xf59e0b,
         emissive: isEnd ? (i === 0 ? 0xff2020 : 0x2070ff) : 0xf59e0b,
@@ -801,18 +845,19 @@ export function createPoliceCruiser(
   customEmittersGroup.visible = false;
   lbGroup.add(customEmittersGroup);
 
-  const miniBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.28), trimMat);
+  const miniBase = new THREE.Mesh(getCachedGeo('box:0.56:0.04:0.28', () => new THREE.BoxGeometry(0.56, 0.04, 0.28)), trimMat);
   miniBase.position.set(0, 0.03, 0);
-  const miniCenterCap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.11, 0.24), chromeMat);
+  const miniCenterCap = new THREE.Mesh(getCachedGeo('box:0.12:0.11:0.24', () => new THREE.BoxGeometry(0.12, 0.11, 0.24)), chromeMat);
   miniCenterCap.position.set(0, 0.095, 0);
   miniBeaconGroup.add(miniBase, miniCenterCap);
 
   const miniBeaconLeftMat = leftLensMat.clone();
   const miniBeaconRightMat = rightLensMat.clone();
-  const miniDomeL = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.14, 12), miniBeaconLeftMat);
+  const miniDomeGeo = getCachedGeo('cyl:0.095:0.105:0.14:12', () => new THREE.CylinderGeometry(0.095, 0.105, 0.14, 12));
+  const miniDomeL = new THREE.Mesh(miniDomeGeo, miniBeaconLeftMat);
   miniDomeL.position.set(0.16, 0.11, 0);
   miniDomeL.renderOrder = 3;
-  const miniDomeR = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.14, 12), miniBeaconRightMat);
+  const miniDomeR = new THREE.Mesh(miniDomeGeo, miniBeaconRightMat);
   miniDomeR.position.set(-0.16, 0.11, 0);
   miniDomeR.renderOrder = 3;
   miniBeaconGroup.add(miniDomeL, miniDomeR);
@@ -834,17 +879,19 @@ export function createPoliceCruiser(
   visorStrobeGroup.visible = false;
   bodyGroup.add(visorStrobeGroup);
 
-  const visorBackL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.065, 0.08), trimMat);
+  const visorBackGeo = getCachedGeo('box:0.42:0.065:0.08', () => new THREE.BoxGeometry(0.42, 0.065, 0.08));
+  const visorBackL = new THREE.Mesh(visorBackGeo, trimMat);
   visorBackL.position.set(0.28, 0, -0.02);
-  const visorBackR = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.065, 0.08), trimMat);
+  const visorBackR = new THREE.Mesh(visorBackGeo, trimMat);
   visorBackR.position.set(-0.28, 0, -0.02);
   visorStrobeGroup.add(visorBackL, visorBackR);
 
+  const visorPodGeo = getCachedGeo('box:0.14:0.05:0.04', () => new THREE.BoxGeometry(0.14, 0.05, 0.04));
   const visorLeftPods: THREE.Mesh[] = [];
   const visorRightPods: THREE.Mesh[] = [];
   for (const offset of [0.18, 0.36]) {
     const vpL = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.05, 0.04),
+      visorPodGeo,
       new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0xff1a1a, emissiveIntensity: 0.1 }),
     );
     vpL.position.set(offset, 0, 0.03);
@@ -852,7 +899,7 @@ export function createPoliceCruiser(
     visorLeftPods.push(vpL);
 
     const vpR = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.05, 0.04),
+      visorPodGeo,
       new THREE.MeshStandardMaterial({ color: 0x2266ff, emissive: 0x1d70ff, emissiveIntensity: 0.1 }),
     );
     vpR.position.set(-offset, 0, 0.03);
@@ -874,19 +921,20 @@ export function createPoliceCruiser(
   grilleStrobeGroup.visible = false;
   bodyGroup.add(grilleStrobeGroup);
 
+  const grilleGeo = getCachedGeo('box:0.16:0.055:0.04', () => new THREE.BoxGeometry(0.16, 0.055, 0.04));
   const grilleStrobeLeft = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 0.055, 0.04),
+    grilleGeo,
     new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0xff2020, emissiveIntensity: 0.1 }),
   );
   grilleStrobeLeft.position.set(0.24, 0, 0);
   const grilleStrobeRight = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 0.055, 0.04),
+    grilleGeo,
     new THREE.MeshStandardMaterial({ color: 0x2266ff, emissive: 0x2070ff, emissiveIntensity: 0.1 }),
   );
   grilleStrobeRight.position.set(-0.24, 0, 0);
   grilleStrobeGroup.add(grilleStrobeLeft, grilleStrobeRight);
 
-  const cookieGeo = new THREE.PlaneGeometry(13.5, 13.5).rotateX(-Math.PI / 2);
+  const cookieGeo = getCachedGeo('cookie:13.5', () => new THREE.PlaneGeometry(13.5, 13.5).rotateX(-Math.PI / 2));
   const cookieLeft = new THREE.Mesh(
     cookieGeo,
     new THREE.MeshBasicMaterial({
@@ -934,13 +982,14 @@ export function createPoliceCruiser(
       : vehicleKind === 'suv'
       ? -2.24
       : -1.16;
+  const rearDeckGeo = getCachedGeo('box:0.24:0.055:0.06', () => new THREE.BoxGeometry(0.24, 0.055, 0.06));
   const rearDeckRed = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.055, 0.06),
+    rearDeckGeo,
     new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xff1111, emissiveIntensity: 0 }),
   );
   rearDeckRed.position.set(0.32, rearDeckY, rearDeckZ);
   const rearDeckBlue = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.055, 0.06),
+    rearDeckGeo,
     new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d6eff, emissiveIntensity: 0 }),
   );
   rearDeckBlue.position.set(-0.32, rearDeckY, rearDeckZ);
@@ -967,19 +1016,25 @@ export function createPoliceCruiser(
   bodyGroup.add(haloRearLeft, haloRearRight);
 
   const lightRange = isSoftwareGl ? 15 : 22;
-  const redPointLight = new THREE.PointLight(0xff2020, 0, lightRange, 1.65);
-  redPointLight.position.set(0.55, 0.42, 0);
-  const bluePointLight = new THREE.PointLight(0x2070ff, 0, lightRange, 1.65);
-  bluePointLight.position.set(-0.55, 0.42, 0);
-  lbGroup.add(redPointLight, bluePointLight);
+  const pointLightState = {
+    leftColor: 0xff2020,
+    rightColor: 0x2070ff,
+    range: lightRange,
+    leftIntensity: 0,
+    rightIntensity: 0,
+    leftOffset: new THREE.Vector3(0.55, 0.42, 0),
+    rightOffset: new THREE.Vector3(-0.55, 0.42, 0),
+  };
 
   const clickableMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(
-      chassis.hitboxSize[0],
-      chassis.hitboxSize[1],
-      chassis.hitboxSize[2],
+    getCachedGeo(`hitbox:${chassis.hitboxSize[0]}:${chassis.hitboxSize[1]}:${chassis.hitboxSize[2]}`, () =>
+      new THREE.BoxGeometry(
+        chassis.hitboxSize[0],
+        chassis.hitboxSize[1],
+        chassis.hitboxSize[2],
+      ),
     ),
-    new THREE.MeshBasicMaterial({ visible: false }),
+    getCachedMat('lb:invisible', () => new THREE.MeshBasicMaterial({ visible: false })),
   );
   clickableMesh.position.y = chassis.hitboxY;
   clickableMesh.userData.unitId = vehiclesConfig.stationBays[unitNumber - 1]?.id ?? `unit-${unitNumber}`;
@@ -1026,8 +1081,7 @@ export function createPoliceCruiser(
       headlightRightDetached: false,
       taillightLeftDetached: false,
       taillightRightDetached: false,
-      redPointLight,
-      bluePointLight,
+      pointLightState,
       cookieLeft,
       cookieRight,
       ledLeftPods,
@@ -1106,16 +1160,19 @@ export function createCivilianCar(
   const shadowW = THREE.MathUtils.clamp((size.x || 1.9) * 1.18, 1.8, 4.2);
   const shadowL = THREE.MathUtils.clamp((size.z || 4.3) * 1.05, 3.2, 8.0);
 
-  const shadowGeo = new THREE.PlaneGeometry(shadowW, shadowL);
-  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowGeo = getCachedGeo(`shadow:civ:${shadowW.toFixed(2)}:${shadowL.toFixed(2)}`, () => {
+    const g = new THREE.PlaneGeometry(shadowW, shadowL);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  });
   const shadowPlane = new THREE.Mesh(
     shadowGeo,
-    new THREE.MeshBasicMaterial({
+    getCachedMat('shadowmat:civ_0.55', () => new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
       depthWrite: false,
       opacity: 0.55,
-    }),
+    })),
   );
   shadowPlane.position.y = 0.025;
   root.add(shadowPlane);
@@ -1180,13 +1237,13 @@ export function createHumanoid(
   const root = built.root;
 
   const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({
+    getCachedGeo('shadow:ped:0.95', () => new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2)),
+    getCachedMat('shadowmat:ped_0.5', () => new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
       depthWrite: false,
       opacity: 0.5,
-    }),
+    })),
   );
   shadowPlane.position.y = 0.03;
   root.add(shadowPlane);
@@ -1194,13 +1251,13 @@ export function createHumanoid(
   let threatRing: THREE.Mesh | null = null;
   if (role === 'suspect') {
     threatRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.9, 1.25, 28).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({
+      getCachedGeo('ring:threat:0.9:1.25', () => new THREE.RingGeometry(0.9, 1.25, 28).rotateX(-Math.PI / 2)),
+      getCachedMat('mat:threatRing', () => new THREE.MeshBasicMaterial({
         color: 0xef4444,
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
-      }),
+      })),
     );
     threatRing.position.y = 0.06;
     root.add(threatRing);

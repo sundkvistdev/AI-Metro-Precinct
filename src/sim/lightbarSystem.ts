@@ -106,10 +106,9 @@ export function updateLightbarVisuals(
     lb.miniBeaconLeftMat.emissive.set(leftHex);
     lb.miniBeaconRightMat.color.set(rightHex);
     lb.miniBeaconRightMat.emissive.set(rightHex);
-    lb.redPointLight.color.set(leftHex);
-    lb.bluePointLight.color.set(rightHex);
-    lb.redPointLight.distance = lightbarAsset.pointLightRange;
-    lb.bluePointLight.distance = lightbarAsset.pointLightRange;
+    lb.pointLightState.leftColor = new THREE.Color(leftHex).getHex();
+    lb.pointLightState.rightColor = new THREE.Color(rightHex).getHex();
+    lb.pointLightState.range = lightbarAsset.pointLightRange;
     (lb.haloLeft.material as THREE.SpriteMaterial).color.set(leftHex);
     (lb.haloRight.material as THREE.SpriteMaterial).color.set(rightHex);
     (lb.haloCenter.material as THREE.SpriteMaterial).color.set(centerHex);
@@ -148,8 +147,8 @@ export function updateLightbarVisuals(
   const effectiveActive = active && (isVisor || roofAttached);
 
   if (lb.detached && !isVisor) {
-    lb.redPointLight.intensity = 0;
-    lb.bluePointLight.intensity = 0;
+    lb.pointLightState.leftIntensity = 0;
+    lb.pointLightState.rightIntensity = 0;
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
     lb.leftLensMat.emissiveIntensity = 0;
@@ -173,8 +172,8 @@ export function updateLightbarVisuals(
   }
 
   if (!effectiveActive) {
-    lb.redPointLight.intensity = 0;
-    lb.bluePointLight.intensity = 0;
+    lb.pointLightState.leftIntensity = 0;
+    lb.pointLightState.rightIntensity = 0;
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
     if (roofAttached) {
@@ -226,8 +225,8 @@ export function updateLightbarVisuals(
   if (isCustom && lightbarAsset) {
     lb.cookieLeft.visible = lightbarAsset.hasCookies;
     lb.cookieRight.visible = lightbarAsset.hasCookies;
-    lb.redPointLight.position.set(0.45, 0.42, 0);
-    lb.bluePointLight.position.set(-0.45, 0.42, 0);
+    lb.pointLightState.leftOffset.set(0.45, 0.42, 0);
+    lb.pointLightState.rightOffset.set(-0.45, 0.42, 0);
 
     let lAcc = 0;
     let rAcc = 0;
@@ -286,8 +285,8 @@ export function updateLightbarVisuals(
 
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
-    lb.redPointLight.position.set(0.55, 0.42, 0);
-    lb.bluePointLight.position.set(-0.55, 0.42, 0);
+    lb.pointLightState.leftOffset.set(0.55, 0.42, 0);
+    lb.pointLightState.rightOffset.set(-0.55, 0.42, 0);
 
     lb.ledLeftPods.forEach((p, idx) => {
       const alt = idx === 1 ? (cycleL > 0.14 && cycleL < 0.36 ? 1.0 : 0.1) : leftRedPower;
@@ -311,8 +310,8 @@ export function updateLightbarVisuals(
 
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
-    lb.redPointLight.position.set(0.55, 0.42, 0);
-    lb.bluePointLight.position.set(-0.55, 0.42, 0);
+    lb.pointLightState.leftOffset.set(0.55, 0.42, 0);
+    lb.pointLightState.rightOffset.set(-0.55, 0.42, 0);
 
     (lb.halogenLeftBulb.material as THREE.MeshStandardMaterial).emissiveIntensity =
       0.2 + leftRedPower * 5.5;
@@ -337,8 +336,8 @@ export function updateLightbarVisuals(
     (lb.cookieLeft.material as THREE.MeshBasicMaterial).opacity = 0.28 * haloBoost;
     (lb.cookieRight.material as THREE.MeshBasicMaterial).opacity = 0.28 * haloBoost;
 
-    lb.redPointLight.position.set(0.45 + Math.sin(angL) * 1.1, 0.42, Math.cos(angL) * 1.1);
-    lb.bluePointLight.position.set(-0.45 + Math.sin(angR) * 1.1, 0.42, Math.cos(angR) * 1.1);
+    lb.pointLightState.leftOffset.set(0.45 + Math.sin(angL) * 1.1, 0.42, Math.cos(angL) * 1.1);
+    lb.pointLightState.rightOffset.set(-0.45 + Math.sin(angR) * 1.1, 0.42, Math.cos(angR) * 1.1);
 
     leftRedPower = 0.4 + 0.6 * Math.abs(Math.cos(angL));
     rightBluePower = 0.4 + 0.6 * Math.abs(Math.cos(angR));
@@ -350,8 +349,8 @@ export function updateLightbarVisuals(
 
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
-    lb.redPointLight.position.set(0.48, 0.44, 0.05);
-    lb.bluePointLight.position.set(-0.48, 0.44, 0.05);
+    lb.pointLightState.leftOffset.set(0.48, 0.44, 0.05);
+    lb.pointLightState.rightOffset.set(-0.48, 0.44, 0.05);
 
     lb.vectorPodBulbs.forEach((bulb, idx) => {
       const isLit = idx === sweepIdx || (idx < 2 ? pulseRed > 0.5 : idx > 2 ? pulseBlue > 0.5 : false);
@@ -379,8 +378,8 @@ export function updateLightbarVisuals(
 
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
-    lb.redPointLight.position.set(0.4, 0.25, 0.85);
-    lb.bluePointLight.position.set(-0.4, 0.25, 0.85);
+    lb.pointLightState.leftOffset.set(0.4, 0.25, 0.85);
+    lb.pointLightState.rightOffset.set(-0.4, 0.25, 0.85);
 
     lb.visorLeftPods.forEach((p, idx) => {
       const alt = idx === 1 ? !redOn && cyc < 0.44 : redOn;
@@ -400,8 +399,8 @@ export function updateLightbarVisuals(
 
     lb.cookieLeft.visible = false;
     lb.cookieRight.visible = false;
-    lb.redPointLight.position.set(0.22, 0.42, 0);
-    lb.bluePointLight.position.set(-0.22, 0.42, 0);
+    lb.pointLightState.leftOffset.set(0.22, 0.42, 0);
+    lb.pointLightState.rightOffset.set(-0.22, 0.42, 0);
 
     leftRedPower = 0.35 + 0.65 * Math.abs(Math.cos(angL));
     rightBluePower = 0.35 + 0.65 * Math.abs(Math.cos(angR));
@@ -432,8 +431,8 @@ export function updateLightbarVisuals(
   lb.taillightRightMat.emissiveIntensity = lb.taillightRightDetached ? 0 : 1.4;
 
   const ptBase = lightbarAsset?.pointLightIntensity ?? (isVisor ? 12 : 16);
-  lb.redPointLight.intensity = leftRedPower * ptBase;
-  lb.bluePointLight.intensity = rightBluePower * ptBase;
+  lb.pointLightState.leftIntensity = leftRedPower * ptBase;
+  lb.pointLightState.rightIntensity = rightBluePower * ptBase;
 
   const hOp = (lightbarAsset?.haloOpacity ?? 0.72) * haloBoost;
   if (isVisor) {

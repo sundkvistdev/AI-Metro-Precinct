@@ -160,8 +160,8 @@ export function stepVehicleDynamics(
         ? 1
         : -1;
     // In reverse (v < 0), positive yaw change (+omega) requires negative front steer angle
-    targetSteerAngle = -turnDir * 0.44;
-    const steerRackRate = 5.4 / Math.sqrt(massScale);
+    targetSteerAngle = -turnDir * 0.46;
+    const steerRackRate = 7.4 / Math.sqrt(massScale);
     dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, steerRackRate, safeDt);
     const revSpeedEff =
       vForward < -0.18
@@ -741,8 +741,8 @@ export class VehicleCrashPhysicsSystem {
       if (part.role === 'lightbar' && veh.policeRig) {
         const lb = veh.policeRig.lightbar;
         lb.detached = true;
-        lb.redPointLight.intensity = 0;
-        lb.bluePointLight.intensity = 0;
+        lb.pointLightState.leftIntensity = 0;
+        lb.pointLightState.rightIntensity = 0;
         lb.cookieLeft.visible = false;
         lb.cookieRight.visible = false;
         lb.leftLensMat.emissiveIntensity = 0;

@@ -144,6 +144,24 @@ export interface UnitSummary {
   seatCapacity?: number;
 }
 
+export interface OfficerSummary {
+  id: string;
+  badgeNumber: number;
+  label: string;
+  unitId: string | null;
+  unitCallsign: string | null;
+  isHeavy: boolean;
+  weaponKind: WeaponKind;
+  hp: number;
+  maxHp: number;
+  morale: number;
+  cowardiceState: 'steady' | 'suppressed' | 'fleeing';
+  boardingState: 'dismounted' | 'entering' | 'seated' | 'exiting';
+  locationState: 'field' | 'entering_precinct' | 'in_precinct' | 'exiting_precinct';
+  activeGoal: string;
+  incapacitated: boolean;
+}
+
 export interface CrimeSummary {
   id: string;
   caseNumber: number;
@@ -239,6 +257,7 @@ export interface RadarLiveSnapshot {
 
 export interface SimSnapshot {
   units: UnitSummary[];
+  officers: OfficerSummary[];
   activeCrimes: CrimeSummary[];
   neutralizedCount: number;
   casualtyCount: number;
@@ -249,6 +268,7 @@ export interface SimSnapshot {
   pedestrianCount: number;
   activeNailMats: number;
   selectedUnitId: string;
+  selectedOfficerId?: string | null;
   lightbarMode: LightbarMode;
   activeLightbarId: string;
   availableLightbars: Array<{ id: string; name: string }>;

@@ -653,16 +653,17 @@ export class CombatSystem {
     const effectiveCowardice = off.isHeavy ? cowardiceLevel * 0.2 : cowardiceLevel;
     if (hasLos && effectiveCowardice > 0.4 && actualDist < 13) {
       off.morale = Math.max(0, off.morale - effectiveCowardice * 7.0 * dt);
-    } else if (off.cowardiceState === 'steady') {
-      off.morale = Math.min(100, off.morale + (off.isHeavy ? 4.0 : 1.8) * dt);
-    }
-
-    if (off.isHeavy) {
-      off.cowardiceState = off.morale < 30 ? 'suppressed' : 'steady';
+      off.underFireTimer = Math.max(off.underFireTimer ?? 0, 1.8);
+      stepOfficerMoraleAndCowardice(off, 0, dt);
     } else {
-      if (off.morale < 25) off.cowardiceState = 'fleeing';
-      else if (off.morale < 52) off.cowardiceState = 'suppressed';
-      else off.cowardiceState = 'steady';
+      const regenRate = off.isHeavy
+        ? 8.5
+        : !hasLos
+        ? 6.5
+        : actualDist >= 14.5
+        ? 4.2
+        : 2.2;
+      stepOfficerMoraleAndCowardice(off, regenRate, dt);
     }
 
     if (off.cowardiceState === 'fleeing') {
@@ -988,9 +989,19 @@ export class CombatSystem {
       return;
     }
 
-    off.morale = Math.min(100, off.morale + 5.5 * dt);
-    off.cowardiceState = 'steady';
+    stepOfficerMoraleAndCowardice(off, 7.5, dt);
     if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
+    if (off.cowardiceState === 'fleeing') {
+      off.activeGoal = 'RECOVERING_PANIC';
+      off.velX = THREE.MathUtils.damp(off.velX, 0, 10, dt);
+      off.velZ = THREE.MathUtils.damp(off.velZ, 0, 10, dt);
+      off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
+      stepHumanoidAnim(off.rig, off.anim, 'crouch_cover', { dt });
+      off.rig.root.position.copy(off.pos);
+      off.rig.root.rotation.set(0, off.yaw, 0);
+      return;
+    }
+    off.activeGoal = off.cowardiceState === 'suppressed' ? 'RECOVERING_MORALE' : 'FREE_PATROL';
 
     if (off.roamPauseTimer > 0) {
       off.roamPauseTimer -= dt;
@@ -1343,6 +1354,8 @@ export class CombatSystem {
             const fearHit =
               (12 + this.rng() * 14) * (0.35 + cowardiceLevel * 1.35) * fearResist;
             o.morale = Math.max(0, o.morale - fearHit);
+            o.underFireTimer = Math.max(o.underFireTimer ?? 0, 2.5);
+            stepOfficerMoraleAndCowardice(o, 0, 0);
           }
         }
       }
@@ -1661,6 +1674,8 @@ export class CombatSystem {
             }
             const moraleShock = (off.isHeavy ? 8 : 30) * (0.45 + cowardiceLevel);
             off.morale = Math.max(0, off.morale - moraleShock);
+            off.underFireTimer = Math.max(off.underFireTimer ?? 0, 2.8);
+            stepOfficerMoraleAndCowardice(off, 0, 0);
 
             if (off.hp <= 0) {
               if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
@@ -1680,6 +1695,8 @@ export class CombatSystem {
                       0,
                       partner.morale - partnerShock * (0.4 + cowardiceLevel),
                     );
+                    partner.underFireTimer = Math.max(partner.underFireTimer ?? 0, 2.5);
+                    stepOfficerMoraleAndCowardice(partner, 0, 0);
                   }
                 }
               }
@@ -1741,5 +1758,40 @@ export class CombatSystem {
     this.policeTracerMat.dispose();
     this.rifleTracerMat.dispose();
     this.suspectTracerMat.dispose();
+  }
+}
+
+export function stepOfficerMoraleAndCowardice(
+  off: OfficerActor,
+  regenPerSec: number,
+  dt: number,
+): void {
+  if (dt > 0) {
+    off.underFireTimer = Math.max(0, (off.underFireTimer ?? 0) - dt);
+    if (regenPerSec > 0) {
+      const effectiveRegen = (off.underFireTimer ?? 0) > 0 ? regenPerSec * 0.45 : regenPerSec;
+      off.morale = THREE.MathUtils.clamp(off.morale + effectiveRegen * dt, 0, 100);
+    }
+  }
+  if (off.isHeavy) {
+    if (off.cowardiceState === 'suppressed') {
+      if (off.morale >= 48) off.cowardiceState = 'steady';
+    } else if (off.morale < 28) {
+      off.cowardiceState = 'suppressed';
+    } else {
+      off.cowardiceState = 'steady';
+    }
+  } else {
+    if (off.cowardiceState === 'fleeing') {
+      if (off.morale >= 44) off.cowardiceState = 'suppressed';
+    } else if (off.morale < 24) {
+      off.cowardiceState = 'fleeing';
+    } else if (off.cowardiceState === 'suppressed') {
+      if (off.morale >= 66) off.cowardiceState = 'steady';
+    } else if (off.morale < 50) {
+      off.cowardiceState = 'suppressed';
+    } else {
+      off.cowardiceState = 'steady';
+    }
   }
 }

@@ -1077,9 +1077,16 @@ export class TownRoadGraph {
   ): {
     point: THREE.Vector3;
     nearestNode: RoadNode;
+    segmentNodeA: number;
+    segmentNodeB: number;
   } {
     const roadY = this.roadSurfaceY;
-    const candidates: Array<{ pt: THREE.Vector3; node: RoadNode }> = [];
+    const candidates: Array<{
+      pt: THREE.Vector3;
+      node: RoadNode;
+      segA: number;
+      segB: number;
+    }> = [];
 
     for (const e of this.edges) {
       const a = this.getNodeById(e.a);
@@ -1092,30 +1099,40 @@ export class TownRoadGraph {
       candidates.push({
         pt: new THREE.Vector3(proj.projX, ey, proj.projZ),
         node: endNode,
+        segA: a.id,
+        segB: b.id,
       });
     }
     for (const n of this.nodes) {
       if (hintY === undefined && n.y > roadY + 1.4) continue;
-      candidates.push({ pt: new THREE.Vector3(n.x, n.y, n.z), node: n });
+      candidates.push({
+        pt: new THREE.Vector3(n.x, n.y, n.z),
+        node: n,
+        segA: n.id,
+        segB: n.neighbors[0] ?? n.id,
+      });
     }
 
     if (candidates.length === 0) {
       const pt = new THREE.Vector3(x, roadY, z);
+      const fallbackNode = this.nodes[0] ?? {
+        id: 0,
+        gx: 0,
+        gz: 0,
+        x,
+        y: roadY,
+        z,
+        neighbors: [],
+        connectedIds: [],
+        nodeType: 'junction',
+        hasCrosswalk: false,
+        priority: 'none',
+      };
       return {
         point: pt,
-        nearestNode: this.nodes[0] ?? {
-          id: 0,
-          gx: 0,
-          gz: 0,
-          x,
-          y: roadY,
-          z,
-          neighbors: [],
-          connectedIds: [],
-          nodeType: 'junction',
-          hasCrosswalk: false,
-          priority: 'none',
-        },
+        nearestNode: fallbackNode,
+        segmentNodeA: fallbackNode.id,
+        segmentNodeB: fallbackNode.id,
       };
     }
 
@@ -1153,7 +1170,12 @@ export class TownRoadGraph {
       if (!foundSweep) {
         for (const node of this.nodes) {
           if (staticBvh.raycastSegment(x, z, node.x, node.z).clear) {
-            chosen = { pt: new THREE.Vector3(node.x, node.y, node.z), node };
+            chosen = {
+              pt: new THREE.Vector3(node.x, node.y, node.z),
+              node,
+              segA: node.id,
+              segB: node.neighbors[0] ?? node.id,
+            };
             break;
           }
         }
@@ -1163,6 +1185,8 @@ export class TownRoadGraph {
     return {
       point: chosen.pt,
       nearestNode: chosen.node,
+      segmentNodeA: chosen.segA,
+      segmentNodeB: chosen.segB,
     };
   }
 

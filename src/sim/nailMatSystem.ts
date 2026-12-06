@@ -438,7 +438,7 @@ function routeUnitToInterceptSpot(
     ? primaryApron.cx + primaryApron.width * 0.5 + 1
     : config.world.apronBounds.maxX + 1;
   const bays = map?.stationBays?.length ? map.stationBays : config.vehicles.stationBays;
-  const bay = bays[unit.bayIndex] ?? bays[0];
+  const bay = unit.bayIndex !== null ? bays[unit.bayIndex] ?? bays[0] : undefined;
   const wps: THREE.Vector3[] = [];
 
   if (bay && unit.pos.x < apronThresholdX) {

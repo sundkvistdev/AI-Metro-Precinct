@@ -1060,6 +1060,27 @@ export class DevEditorController {
     return spawned ?? null;
   }
 
+  public spawnCopSquad(count = 5): void {
+    const target = this.cameraController.controls.target;
+    let lastSpawned: WorldEntitySummary | null = null;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2;
+      const radius = 1.6 + (i % 2) * 0.9;
+      const kind = i === count - 1 && count >= 5 ? 'officer_swat' : 'officer_patrol';
+      const spawned = this.callbacks.spawnWorldEntity?.(kind, {
+        x: round2(target.x + Math.cos(angle) * radius),
+        z: round2(target.z + Math.sin(angle) * radius),
+      });
+      if (spawned) lastSpawned = spawned;
+    }
+    if (lastSpawned) {
+      this.selectedWorldEntityUid = lastSpawned.uid;
+      this.refreshWorldSelectionHighlight();
+      this.attachGizmo();
+      this.emitState();
+    }
+  }
+
   public deleteSelectedWorldEntity(): void {
     const parsed = parseWorldUid(this.selectedWorldEntityUid);
     if (!parsed) return;

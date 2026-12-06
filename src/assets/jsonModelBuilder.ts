@@ -56,6 +56,14 @@ export interface BuildJsonModelOptions {
   showSeatMarkers?: boolean;
 }
 
+const compiledGeometryCache = new WeakMap<CompiledBinaryMeshNode, THREE.BufferGeometry>();
+const partGeometryCache = new Map<string, THREE.BufferGeometry>();
+
+function tagSharedGeo(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  geo.userData.sharedGeo = true;
+  return geo;
+}
+
 export function buildMagentaCubeModel(
   modelId: string,
   size: [number, number, number] = [1.5, 1.5, 1.5],
@@ -71,7 +79,13 @@ export function buildMagentaCubeModel(
     metalness: 0.0,
   });
 
-  const cube = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
+  const cubeKey = `magenta_cube:${size[0]}:${size[1]}:${size[2]}`;
+  let cubeGeo = partGeometryCache.get(cubeKey);
+  if (!cubeGeo) {
+    cubeGeo = tagSharedGeo(new THREE.BoxGeometry(size[0], size[1], size[2]));
+    partGeometryCache.set(cubeKey, cubeGeo);
+  }
+  const cube = new THREE.Mesh(cubeGeo, mat);
   cube.position.y = size[1] * 0.5;
   cube.castShadow = true;
   cube.receiveShadow = true;
@@ -208,10 +222,40 @@ function applyUvTransform(geo: THREE.BufferGeometry, uv: UVTransformSpec): void 
   attr.needsUpdate = true;
 }
 
+function makePartGeoCacheKey(part: ModelPartDef, experimentalEnabled: boolean): string | null {
+  const dims = (part.dimensions ?? [1, 1, 1]).join(',');
+  const uvKey = experimentalEnabled && part.uv ? JSON.stringify(part.uv) : 'nouv';
+  if (part.kind === 'box' || part.kind === 'plane') {
+    return `${part.kind}:${dims}:${uvKey}`;
+  }
+  if (part.kind === 'cylinder') {
+    return `cyl:${dims}:${part.radiusSegments ?? 12}:${uvKey}`;
+  }
+  if (part.kind === 'sphere') {
+    return `sph:${dims}:${uvKey}`;
+  }
+  if (!experimentalEnabled && (part.kind === 'extrude' || part.kind === 'lathe' || part.kind === 'mesh')) {
+    return `fallback:${dims}`;
+  }
+  if (part.kind === 'extrude' && experimentalEnabled && part.extrude && part.extrude.points.length >= 3) {
+    return `ext:${part.extrude.depth}:${part.extrude.bevelEnabled ? 1 : 0}:${part.extrude.bevelSize ?? 0.02}:${part.extrude.points.map((p) => `${p[0]},${p[1]}`).join(';')}:${uvKey}`;
+  }
+  if (part.kind === 'lathe' && experimentalEnabled && part.lathe && part.lathe.points.length >= 2) {
+    return `lathe:${part.lathe.segments ?? 16}:${part.lathe.points.map((p) => `${p[0]},${p[1]}`).join(';')}:${uvKey}`;
+  }
+  return null;
+}
+
 function buildGeometryForPart(
   part: ModelPartDef,
   experimentalEnabled: boolean,
 ): THREE.BufferGeometry {
+  const cacheKey = makePartGeoCacheKey(part, experimentalEnabled);
+  if (cacheKey) {
+    const cached = partGeometryCache.get(cacheKey);
+    if (cached) return cached;
+  }
+
   const dims = part.dimensions ?? [1, 1, 1];
   let geo: THREE.BufferGeometry;
 
@@ -274,6 +318,10 @@ function buildGeometryForPart(
 
   if (experimentalEnabled && part.uv) {
     applyUvTransform(geo, part.uv);
+  }
+  if (cacheKey) {
+    tagSharedGeo(geo);
+    partGeometryCache.set(cacheKey, geo);
   }
   return geo;
 }
@@ -407,11 +455,16 @@ function buildCompiledPart(
   if (node.kind === 'group' || (node.seat && !showSeatMarkers)) {
     obj = new THREE.Group();
   } else if (node.positions && node.normals && node.uvs && node.indices) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(node.positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(node.normals, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(node.uvs, 2));
-    geo.setIndex(new THREE.BufferAttribute(node.indices, 1));
+    let geo = compiledGeometryCache.get(node);
+    if (!geo) {
+      geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(node.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(node.normals, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(node.uvs, 2));
+      geo.setIndex(new THREE.BufferAttribute(node.indices, 1));
+      tagSharedGeo(geo);
+      compiledGeometryCache.set(node, geo);
+    }
     const mat =
       (node.materialRef && materials[node.materialRef]) ||
       new THREE.MeshStandardMaterial({ color: 0xff00ff });

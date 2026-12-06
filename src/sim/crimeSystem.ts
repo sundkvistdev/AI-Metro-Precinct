@@ -1395,6 +1395,18 @@ export function updateCrimes(params: UpdateCrimesParams, dt: number): void {
 
     if (primary && !c.inVehiclePursuit) {
       c.pos.copy(primary.pos);
+      if (c.roadPullOverPos.distanceToSquared(primary.pos) > 8.5 * 8.5) {
+        const entry = roadGraph.findNearestRoadEntryPoint(
+          primary.pos.x,
+          primary.pos.z,
+          staticBvh,
+          primary.pos.y,
+        );
+        c.roadPullOverPos.copy(entry.point);
+        c.nearestNodeId = entry.nearestNode.id;
+        c.segmentNodeA = entry.segmentNodeA;
+        c.segmentNodeB = entry.segmentNodeB;
+      }
     }
 
     if (anyAlive) {

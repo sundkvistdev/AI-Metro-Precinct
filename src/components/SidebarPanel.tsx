@@ -63,6 +63,7 @@ export interface SidebarPanelProps {
   onToggleMinimizePane: (pane: SidebarPaneId) => void;
   onFocusPane: (pane: SidebarPaneId) => void;
   onSelectUnit: (id: string) => void;
+  onSelectOfficer?: (id: string) => void;
   onSetUnitBaseColor: (unitId: string, colorHex: number) => void;
   onSetLightbarById: (lightbarId: string) => void;
   onSetSirenPattern: (pattern: SirenPattern) => void;
@@ -117,11 +118,11 @@ const PANE_META: Record<
   }
 > = {
   units: {
-    title: 'Patrol Units',
+    title: 'Police Roster',
     icon: <Car className="h-4 w-4" />,
     defaultPos: { x: 56, y: 54 },
-    defaultSize: { w: 325, h: 470 },
-    minSize: { w: 270, h: 240 },
+    defaultSize: { w: 380, h: 500 },
+    minSize: { w: 300, h: 260 },
   },
   dispatch: {
     title: 'Dispatch & Tactics',
@@ -177,6 +178,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
     onToggleMinimizePane,
     onFocusPane,
     onSelectUnit,
+    onSelectOfficer,
     onSetUnitBaseColor,
     onSetLightbarById,
     onSetSirenPattern,
@@ -208,6 +210,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
     devTools,
   } = props;
 
+  const [rosterTab, setRosterTab] = useState<'units' | 'officers'>('units');
   const [settingsTab, setSettingsTab] = useState<IngameSettingsTab>('sim');
   const [capturingKeyFor, setCapturingKeyFor] = useState<KeybindActionId | null>(null);
   const hud = useHudLayout();
@@ -229,6 +232,9 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
 
   const selectedUnit =
     snapshot.units.find((u) => u.id === snapshot.selectedUnitId) ?? snapshot.units[0];
+  const selectedOfficer =
+    snapshot.officers.find((o) => o.id === snapshot.selectedOfficerId) ??
+    snapshot.officers[0];
   const canToggleMount = Boolean(
     selectedUnit &&
       (selectedUnit.mounted ||
@@ -271,186 +277,408 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
     switch (paneId) {
       case 'units':
         return (
-          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2.5">
-            <div className="space-y-1">
-                    {snapshot.units.map((unit) => {
-                      const selected = unit.id === snapshot.selectedUnitId;
-                      const statusText =
-                        unit.downedOfficers > 0
-                          ? `${unit.downedOfficers} KIA`
-                          : unit.immobilized && unit.mounted
-                          ? 'Disabled'
-                          : unit.reversing
-                          ? 'Reversing'
-                          : unit.fleeingOfficers > 0 && unit.status !== UnitStatus.Retreating
-                          ? 'Panicking'
-                          : !unit.mounted && unit.freeRoam && !unit.targetCrimeId
-                          ? 'Foot Patrol'
-                          : STATUS_LABELS[unit.status];
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-2 space-y-2">
+            <div className="grid grid-cols-2 gap-0.5 border border-zinc-600 bg-zinc-900/70 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRosterTab('units')}
+                className={`py-1 text-[11px] font-medium cursor-pointer rounded-none ${
+                  rosterTab === 'units'
+                    ? 'bg-zinc-200 text-zinc-900 font-semibold'
+                    : 'text-zinc-300 hover:bg-zinc-700/70'
+                }`}
+              >
+                Cop Cars ({snapshot.units.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRosterTab('officers')}
+                className={`py-1 text-[11px] font-medium cursor-pointer rounded-none ${
+                  rosterTab === 'officers'
+                    ? 'bg-zinc-200 text-zinc-900 font-semibold'
+                    : 'text-zinc-300 hover:bg-zinc-700/70'
+                }`}
+              >
+                Cops ({snapshot.officers.length})
+              </button>
+            </div>
 
-                      return (
-                        <button
-                          key={unit.id}
-                          type="button"
-                          onClick={() => onSelectUnit(unit.id)}
-                          className={`w-full flex items-center justify-between gap-1.5 border px-2 py-1 text-xs transition-colors cursor-pointer rounded-none ${
-                            selected
-                              ? 'border-blue-400 bg-blue-600/90 text-white'
-                              : unit.isHeavyUnit
-                              ? 'border-amber-500/40 bg-zinc-700/70 text-amber-100 hover:bg-zinc-600'
-                              : 'border-zinc-600 bg-zinc-700/50 text-zinc-100 hover:bg-zinc-600'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1 font-medium whitespace-nowrap truncate">
-                            <span>{unit.callsign}</span>
-                            {unit.weaponKind === 'rifle' && (
+            {rosterTab === 'units' ? (
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+                <div className="max-h-56 overflow-y-auto border border-zinc-600 bg-zinc-900/75">
+                  <table className="w-full border-collapse text-left text-[11px]">
+                    <thead className="sticky top-0 z-10 bg-zinc-800 text-[10px] uppercase tracking-wider text-zinc-400 border-b border-zinc-600">
+                      <tr>
+                        <th className="px-1.5 py-1 font-medium">Unit</th>
+                        <th className="px-1.5 py-1 font-medium">Type</th>
+                        <th className="px-1.5 py-1 font-medium text-right">Crew</th>
+                        <th className="px-1.5 py-1 font-medium text-right">Mor</th>
+                        <th className="px-1.5 py-1 font-medium text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800 font-mono-tabular">
+                      {snapshot.units.map((unit) => {
+                        const selected = unit.id === snapshot.selectedUnitId && !snapshot.selectedOfficerId;
+                        const statusText =
+                          unit.downedOfficers > 0
+                            ? `${unit.downedOfficers} KIA`
+                            : unit.immobilized && unit.mounted
+                            ? 'Disabled'
+                            : unit.reversing
+                            ? 'Reversing'
+                            : unit.fleeingOfficers > 0 && unit.status !== UnitStatus.Retreating
+                            ? 'Panicking'
+                            : !unit.mounted && unit.freeRoam && !unit.targetCrimeId
+                            ? 'Foot Patrol'
+                            : STATUS_LABELS[unit.status];
+
+                        return (
+                          <tr
+                            key={unit.id}
+                            onClick={() => onSelectUnit(unit.id)}
+                            className={`cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-blue-600/90 text-white'
+                                : unit.isHeavyUnit
+                                ? 'bg-zinc-800/80 text-amber-100 hover:bg-zinc-700'
+                                : 'bg-zinc-900/50 text-zinc-100 hover:bg-zinc-700/80'
+                            }`}
+                          >
+                            <td className="px-1.5 py-1 font-sans font-medium whitespace-nowrap">
+                              <span>{unit.callsign}</span>
+                              {unit.assignedCaseNumber !== null && (
+                                <span
+                                  className={`ml-1 text-[10px] font-mono-tabular ${
+                                    selected ? 'text-blue-100' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  #{unit.assignedCaseNumber}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-1.5 py-1 text-[10px] uppercase whitespace-nowrap">
                               <span
-                                className={`text-[10px] font-mono-tabular uppercase ${
+                                className={
                                   selected
                                     ? 'text-blue-100'
                                     : unit.isHeavyUnit
                                     ? 'text-amber-300'
-                                    : 'text-sky-300'
-                                }`}
+                                    : 'text-zinc-400'
+                                }
                               >
-                                {unit.isHeavyUnit ? 'HEAVY' : 'AR'}
+                                {unit.vehicleKind}
                               </span>
-                            )}
-                            {unit.assignedCaseNumber !== null && (
-                              <span
-                                className={`text-[10px] font-mono-tabular ${
-                                  selected ? 'text-blue-100' : 'text-zinc-400'
-                                }`}
-                              >
-                                #{unit.assignedCaseNumber}
-                              </span>
-                            )}
-                          </span>
+                            </td>
+                            <td className="px-1.5 py-1 text-right text-[10px] whitespace-nowrap">
+                              {unit.seatedCount ?? 0}/{unit.seatCapacity ?? 2}
+                            </td>
+                            <td
+                              className={`px-1.5 py-1 text-right text-[10px] whitespace-nowrap ${
+                                selected
+                                  ? 'text-blue-100'
+                                  : unit.morale < 30
+                                  ? 'text-red-300'
+                                  : unit.morale < 60
+                                  ? 'text-amber-300'
+                                  : 'text-emerald-300'
+                              }`}
+                            >
+                              {unit.morale}%
+                            </td>
+                            <td
+                              className={`px-1.5 py-1 text-right text-[10px] whitespace-nowrap ${
+                                unit.downedOfficers > 0 || unit.immobilized
+                                  ? 'text-red-300'
+                                  : unit.reversing ||
+                                    unit.fleeingOfficers > 0 ||
+                                    unit.status === UnitStatus.Retreating ||
+                                    unit.status === UnitStatus.DeployingSpikes
+                                  ? 'text-amber-300'
+                                  : selected
+                                  ? 'text-blue-100'
+                                  : 'text-zinc-300'
+                              }`}
+                            >
+                              {statusText}
+                              {unit.speedKmh > 0 ? ` ${unit.speedKmh}` : ''}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-                          <span
-                            className={`font-mono-tabular text-[11px] whitespace-nowrap ${
-                              unit.downedOfficers > 0 || unit.immobilized
-                                ? 'text-red-300'
-                                : unit.reversing ||
-                                  unit.fleeingOfficers > 0 ||
-                                  unit.status === UnitStatus.Retreating ||
-                                  unit.status === UnitStatus.DeployingSpikes
-                                ? 'text-amber-300'
-                                : selected
-                                ? 'text-blue-100'
-                                : 'text-zinc-300'
+                {selectedUnit && (
+                  <div className="ui-subpanel p-2 space-y-2 text-xs">
+                    <div className="flex items-center justify-between font-mono-tabular text-[11px] text-zinc-300">
+                      <span>
+                        {selectedUnit.callsign} · {selectedUnit.vehicleKind.toUpperCase()}
+                      </span>
+                      <span>{selectedUnit.liveryLabel}</span>
+                    </div>
+                    <div className="border border-zinc-700 bg-zinc-900/70 px-2 py-1 font-mono-tabular text-[10px] space-y-0.5">
+                      <div className="flex justify-between text-sky-300">
+                        <span>Task: {selectedUnit.activeGoal}</span>
+                        <span>
+                          {selectedUnit.seatedCount ?? 0}/{selectedUnit.seatCapacity ?? 2} Seated
+                        </span>
+                      </div>
+                      <div className="text-zinc-400 truncate">{selectedUnit.goalReason}</div>
+                      <div className="flex justify-between text-zinc-400">
+                        <span>
+                          {selectedUnit.assignedCaseNumber !== null
+                            ? `Case #${selectedUnit.assignedCaseNumber} (${selectedUnit.assignedRole ?? 'assigned'})`
+                            : 'Unassigned'}
+                        </span>
+                        <span>Lightbar: {selectedUnit.lightbarId}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={onToggleMount}
+                        disabled={!canToggleMount}
+                        className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 rounded-none ${
+                          canToggleMount
+                            ? 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600 cursor-pointer'
+                            : 'border-zinc-700 bg-zinc-800/70 text-zinc-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <Users className="h-3.5 w-3.5" />
+                        {selectedUnit.mounted ? 'Dismount Crew' : 'Mount Crew'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSetCameraMode(CameraMode.FollowUnit)}
+                        className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 cursor-pointer rounded-none ${
+                          snapshot.cameraMode === CameraMode.FollowUnit
+                            ? 'border-blue-400 bg-blue-600 text-white'
+                            : 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600'
+                        }`}
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        Follow Unit
+                      </button>
+                    </div>
+
+                    {snapshot.paintPalette.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                          <span>Base Paint</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const others = snapshot.paintPalette.filter(
+                                (s) => s.hex !== selectedUnit.baseColorHex,
+                              );
+                              const pick =
+                                others[Math.floor(Math.random() * others.length)] ??
+                                snapshot.paintPalette[0];
+                              if (pick) onSetUnitBaseColor(selectedUnit.id, pick.hex);
+                            }}
+                            className="flex items-center gap-1 border border-zinc-500 bg-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-600 cursor-pointer rounded-none"
+                          >
+                            <Shuffle className="h-3 w-3" />
+                            Random
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-8 gap-1">
+                          {snapshot.paintPalette.map((swatch) => {
+                            const active = selectedUnit.baseColorHex === swatch.hex;
+                            const cssHex = `#${swatch.hex.toString(16).padStart(6, '0')}`;
+                            return (
+                              <button
+                                key={swatch.id}
+                                type="button"
+                                onClick={() => onSetUnitBaseColor(selectedUnit.id, swatch.hex)}
+                                title={swatch.label}
+                                aria-label={`Set ${selectedUnit.callsign} paint to ${swatch.label}`}
+                                style={{ backgroundColor: cssHex }}
+                                className={`h-5 w-full border cursor-pointer rounded-none ${
+                                  active
+                                    ? 'border-white ring-1 ring-blue-400'
+                                    : 'border-zinc-500 hover:border-zinc-200'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+                <div className="max-h-60 overflow-y-auto border border-zinc-600 bg-zinc-900/75">
+                  <table className="w-full border-collapse text-left text-[11px]">
+                    <thead className="sticky top-0 z-10 bg-zinc-800 text-[10px] uppercase tracking-wider text-zinc-400 border-b border-zinc-600">
+                      <tr>
+                        <th className="px-1.5 py-1 font-medium">Officer</th>
+                        <th className="px-1.5 py-1 font-medium">Unit</th>
+                        <th className="px-1.5 py-1 font-medium text-right">HP / Mor</th>
+                        <th className="px-1.5 py-1 font-medium text-right">State</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800 font-mono-tabular">
+                      {snapshot.officers.map((off) => {
+                        const selected = off.id === snapshot.selectedOfficerId;
+                        const stateLabel =
+                          off.hp <= 0
+                            ? 'KIA'
+                            : off.incapacitated
+                            ? 'Down'
+                            : off.cowardiceState === 'fleeing'
+                            ? 'Panicking'
+                            : off.cowardiceState === 'suppressed'
+                            ? 'Pinned'
+                            : off.locationState === 'in_precinct'
+                            ? 'Precinct'
+                            : off.boardingState === 'seated'
+                            ? 'In Car'
+                            : off.boardingState === 'entering'
+                            ? 'Boarding'
+                            : 'On Foot';
+
+                        return (
+                          <tr
+                            key={off.id}
+                            onClick={() => onSelectOfficer?.(off.id)}
+                            className={`cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-blue-600/90 text-white'
+                                : off.isHeavy
+                                ? 'bg-zinc-800/80 text-amber-100 hover:bg-zinc-700'
+                                : 'bg-zinc-900/50 text-zinc-100 hover:bg-zinc-700/80'
                             }`}
                           >
-                            {statusText}
-                            {unit.speedKmh > 0 ? ` ${unit.speedKmh}km/h` : ''}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {selectedUnit && (
-                    <div className="ui-subpanel p-2 space-y-2 text-xs">
-                      <div className="flex items-center justify-between font-mono-tabular text-[11px] text-zinc-300">
-                        <span>{selectedUnit.vehicleKind.toUpperCase()}</span>
-                        <span>{selectedUnit.liveryLabel}</span>
-                      </div>
-                      <div className="border border-zinc-700 bg-zinc-900/70 px-2 py-1 font-mono-tabular text-[10px] space-y-0.5">
-                        <div className="flex justify-between text-sky-300">
-                          <span>Task: {selectedUnit.activeGoal}</span>
-                          <span>
-                            {selectedUnit.seatedCount ?? 0}/
-                            {selectedUnit.seatCapacity ?? 2} Seated
-                          </span>
-                        </div>
-                        <div className="text-zinc-400 truncate">
-                          {selectedUnit.goalReason}
-                        </div>
-                        <div className="flex justify-between text-zinc-400">
-                          <span>
-                            {selectedUnit.assignedCaseNumber !== null
-                              ? `Case #${selectedUnit.assignedCaseNumber} (${selectedUnit.assignedRole ?? 'assigned'})`
-                              : 'Unassigned'}
-                          </span>
-                          <span>Lightbar: {selectedUnit.lightbarId}</span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          onClick={onToggleMount}
-                          disabled={!canToggleMount}
-                          className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 rounded-none ${
-                            canToggleMount
-                              ? 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600 cursor-pointer'
-                              : 'border-zinc-700 bg-zinc-800/70 text-zinc-500 cursor-not-allowed'
-                          }`}
-                        >
-                          <Users className="h-3.5 w-3.5" />
-                          {selectedUnit.mounted ? 'Dismount Crew' : 'Mount Crew'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onSetCameraMode(CameraMode.FollowUnit)}
-                          className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 cursor-pointer rounded-none ${
-                            snapshot.cameraMode === CameraMode.FollowUnit
-                              ? 'border-blue-400 bg-blue-600 text-white'
-                              : 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600'
-                          }`}
-                        >
-                          <Camera className="h-3.5 w-3.5" />
-                          Follow Unit
-                        </button>
-                      </div>
-
-                      {snapshot.paintPalette.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[11px] text-zinc-300">
-                            <span>Base Paint</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const others = snapshot.paintPalette.filter(
-                                  (s) => s.hex !== selectedUnit.baseColorHex,
-                                );
-                                const pick =
-                                  others[Math.floor(Math.random() * others.length)] ??
-                                  snapshot.paintPalette[0];
-                                if (pick) onSetUnitBaseColor(selectedUnit.id, pick.hex);
-                              }}
-                              className="flex items-center gap-1 border border-zinc-500 bg-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-600 cursor-pointer rounded-none"
+                            <td className="px-1.5 py-1 font-sans font-medium whitespace-nowrap">
+                              {off.label}
+                            </td>
+                            <td className="px-1.5 py-1 text-[10px] whitespace-nowrap">
+                              <span
+                                className={
+                                  selected
+                                    ? 'text-blue-100'
+                                    : off.unitCallsign
+                                    ? 'text-zinc-300'
+                                    : 'text-sky-300'
+                                }
+                              >
+                                {off.unitCallsign ?? 'Solo'}
+                              </span>
+                            </td>
+                            <td className="px-1.5 py-1 text-right text-[10px] whitespace-nowrap">
+                              <span>{off.hp}</span>
+                              <span className={selected ? 'text-blue-100' : 'text-zinc-500'}>
+                                {' '}
+                                /{' '}
+                              </span>
+                              <span
+                                className={
+                                  selected
+                                    ? 'text-blue-100'
+                                    : off.morale < 30
+                                    ? 'text-red-300'
+                                    : off.morale < 60
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
+                                }
+                              >
+                                {off.morale}%
+                              </span>
+                            </td>
+                            <td
+                              className={`px-1.5 py-1 text-right text-[10px] whitespace-nowrap ${
+                                off.hp <= 0 || off.incapacitated
+                                  ? 'text-red-300'
+                                  : off.cowardiceState === 'fleeing' ||
+                                    off.cowardiceState === 'suppressed'
+                                  ? 'text-amber-300'
+                                  : selected
+                                  ? 'text-blue-100'
+                                  : 'text-zinc-300'
+                              }`}
                             >
-                              <Shuffle className="h-3 w-3" />
-                              Random
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-8 gap-1">
-                            {snapshot.paintPalette.map((swatch) => {
-                              const active = selectedUnit.baseColorHex === swatch.hex;
-                              const cssHex = `#${swatch.hex.toString(16).padStart(6, '0')}`;
-                              return (
-                                <button
-                                  key={swatch.id}
-                                  type="button"
-                                  onClick={() => onSetUnitBaseColor(selectedUnit.id, swatch.hex)}
-                                  title={swatch.label}
-                                  aria-label={`Set ${selectedUnit.callsign} paint to ${swatch.label}`}
-                                  style={{ backgroundColor: cssHex }}
-                                  className={`h-5 w-full border cursor-pointer rounded-none ${
-                                    active
-                                      ? 'border-white ring-1 ring-blue-400'
-                                      : 'border-zinc-500 hover:border-zinc-200'
-                                  }`}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
+                              {stateLabel}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {selectedOfficer && (
+                  <div className="ui-subpanel p-2 space-y-2 text-xs">
+                    <div className="flex items-center justify-between font-mono-tabular text-[11px] text-zinc-200">
+                      <span>{selectedOfficer.label}</span>
+                      <span className="uppercase text-zinc-400">
+                        {selectedOfficer.weaponKind} ·{' '}
+                        {selectedOfficer.unitCallsign ?? 'Standalone'}
+                      </span>
                     </div>
-                  )}
+                    <div className="border border-zinc-700 bg-zinc-900/70 px-2 py-1 font-mono-tabular text-[10px] space-y-0.5">
+                      <div className="flex justify-between text-sky-300">
+                        <span>Goal: {selectedOfficer.activeGoal}</span>
+                        <span>
+                          Morale {selectedOfficer.morale}% ({selectedOfficer.cowardiceState})
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-zinc-400">
+                        <span>
+                          HP {selectedOfficer.hp}/{selectedOfficer.maxHp}
+                        </span>
+                        <span>
+                          Seat: {selectedOfficer.boardingState} ({selectedOfficer.locationState})
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectOfficer?.(selectedOfficer.id);
+                          onSetCameraMode(CameraMode.FollowUnit);
+                        }}
+                        className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 cursor-pointer rounded-none ${
+                          snapshot.cameraMode === CameraMode.FollowUnit &&
+                          snapshot.selectedOfficerId === selectedOfficer.id
+                            ? 'border-blue-400 bg-blue-600 text-white'
+                            : 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600'
+                        }`}
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        Follow Cop
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!selectedOfficer.unitId}
+                        onClick={() => {
+                          if (selectedOfficer.unitId) {
+                            onSelectUnit(selectedOfficer.unitId);
+                            setRosterTab('units');
+                          }
+                        }}
+                        className={`flex items-center justify-center gap-1 border px-2 py-1 font-medium whitespace-nowrap shrink-0 rounded-none ${
+                          selectedOfficer.unitId
+                            ? 'border-zinc-500 bg-zinc-700 text-zinc-100 hover:bg-zinc-600 cursor-pointer'
+                            : 'border-zinc-700 bg-zinc-800/70 text-zinc-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <Car className="h-3.5 w-3.5" />
+                        {selectedOfficer.unitCallsign ?? 'No Cruiser'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
 
@@ -1309,7 +1537,7 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
               ? 'World Instance Mode'
               : `Asset Editor · ${devTools.state.assetTab.toUpperCase()}`
             : paneId === 'units'
-            ? `${snapshot.units.length} units`
+            ? `${snapshot.units.length} cars · ${snapshot.officers.length} cops`
             : paneId === 'dispatch'
             ? `${snapshot.activeCrimes.length} active`
             : paneId === 'world'

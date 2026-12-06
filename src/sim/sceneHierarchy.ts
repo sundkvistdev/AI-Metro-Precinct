@@ -12,14 +12,20 @@ export function disposeGroupContents(group: THREE.Group): void {
     group.remove(child);
     child.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-        obj.geometry?.dispose();
+        if (obj.geometry && !obj.geometry.userData?.sharedGeo) {
+          obj.geometry.dispose();
+        }
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material?.dispose();
+          obj.material.forEach((m) => {
+            if (m && !m.userData?.sharedMat) m.dispose();
+          });
+        } else if (obj.material && !obj.material.userData?.sharedMat) {
+          obj.material.dispose();
         }
       } else if (obj instanceof THREE.Sprite) {
-        obj.material?.dispose();
+        if (obj.material && !obj.material.userData?.sharedMat) {
+          obj.material.dispose();
+        }
       }
     });
   }

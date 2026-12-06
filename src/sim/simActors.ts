@@ -189,6 +189,8 @@ export interface OfficerActor {
   roamPauseTimer: number;
   mountPhase: 'walk' | 'boarding';
   boardTimer: number;
+  walkBoardTimer?: number;
+  underFireTimer?: number;
   locationState: 'field' | 'entering_precinct' | 'in_precinct' | 'exiting_precinct';
 }
 
@@ -227,7 +229,7 @@ export interface AssailantActor {
 export interface PoliceUnit {
   id: string;
   callsign: string;
-  bayIndex: number;
+  bayIndex: number | null;
   vehicleKind: PoliceVehicleKind;
   liveryId: PoliceLiveryId;
   lightbarId: string;
@@ -253,6 +255,10 @@ export interface PoliceUnit {
   freeRoam: boolean;
   dismountTimer: number;
   mountTimer: number;
+  mountCooldown?: number;
+  dismountCooldown?: number;
+  manualHoldMounted?: boolean;
+  isSpawned?: boolean;
   immobilized: boolean;
   immobilizeTilt: number;
   lightsActive: boolean;
@@ -523,11 +529,15 @@ export function resolveCrimePrimaryAssailant(
 ): AssailantActor | undefined {
   if (crime.primaryAssailantId) {
     const a = assailantsById.get(crime.primaryAssailantId);
-    if (a) return a;
+    if (a && a.alive) return a;
   }
   for (const aid of crime.assailantRefs) {
     const a = assailantsById.get(aid);
     if (a && a.alive) return a;
+  }
+  if (crime.primaryAssailantId) {
+    const a = assailantsById.get(crime.primaryAssailantId);
+    if (a) return a;
   }
   for (const aid of crime.assailantRefs) {
     const a = assailantsById.get(aid);

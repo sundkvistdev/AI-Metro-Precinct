@@ -289,6 +289,14 @@ export const WorldInstanceEditorTab: React.FC<WorldInstanceEditorTabProps> = ({
                 <Crosshair className="h-3.5 w-3.5" />
                 Assailant (Rifle)
               </button>
+              <button
+                type="button"
+                onClick={() => controller?.spawnCopSquad(5)}
+                className="col-span-2 flex items-center justify-center gap-1 border border-sky-400/70 bg-sky-800/40 py-1.5 text-[11px] font-medium text-sky-100 hover:bg-sky-700/60 cursor-pointer rounded-none"
+              >
+                <Users className="h-3.5 w-3.5" />
+                +5 Cop Squad
+              </button>
             </div>
           </div>
 
