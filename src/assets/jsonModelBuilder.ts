@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  CompiledBinaryMeshNode,
   CrashPartSpec,
   HingePartSpec,
   ModelMaterialDef,
@@ -389,6 +390,113 @@ function buildPart(
   return obj;
 }
 
+function buildCompiledPart(
+  node: CompiledBinaryMeshNode,
+  materials: Record<string, THREE.Material>,
+  tags: Record<string, THREE.Object3D[]>,
+  crashParts: BuiltCrashPart[],
+  hinges: Record<string, BuiltHingeRef>,
+  seats: BuiltSeatRef[],
+  defaultCastShadow: boolean,
+  defaultReceiveShadow: boolean,
+  experimentalEnabled: boolean,
+  showSeatMarkers: boolean,
+): THREE.Object3D {
+  let obj: THREE.Object3D;
+
+  if (node.kind === 'group' || (node.seat && !showSeatMarkers)) {
+    obj = new THREE.Group();
+  } else if (node.positions && node.normals && node.uvs && node.indices) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(node.positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(node.normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(node.uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(node.indices, 1));
+    const mat =
+      (node.materialRef && materials[node.materialRef]) ||
+      new THREE.MeshStandardMaterial({ color: 0xff00ff });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = node.seat ? false : (node.castShadow ?? defaultCastShadow);
+    mesh.receiveShadow = node.seat ? false : (node.receiveShadow ?? defaultReceiveShadow);
+    obj = mesh;
+  } else {
+    obj = new THREE.Group();
+  }
+
+  obj.name = node.id;
+  if (node.position) {
+    obj.position.set(node.position[0], node.position[1], node.position[2]);
+  }
+  if (node.rotation) {
+    obj.rotation.set(node.rotation[0], node.rotation[1], node.rotation[2]);
+  }
+  if (node.visible === false) {
+    obj.visible = false;
+  }
+
+  if (node.hinge) {
+    const axis = node.hinge.axis;
+    const closedAngle = node.hinge.closedAngle ?? 0;
+    obj.rotation[axis] = closedAngle;
+    if (experimentalEnabled) {
+      hinges[node.id] = {
+        id: node.id,
+        object: obj,
+        spec: node.hinge,
+        currentAngle: closedAngle,
+        targetAngle: closedAngle,
+      };
+    }
+  }
+
+  if (node.seat) {
+    seats.push({
+      id: node.id,
+      object: obj,
+      spec: node.seat,
+      localOffset: new THREE.Vector3(
+        node.position?.[0] ?? 0,
+        node.position?.[1] ?? 0.55,
+        node.position?.[2] ?? 0,
+      ),
+    });
+  }
+
+  if (node.tag) {
+    if (!tags[node.tag]) tags[node.tag] = [];
+    tags[node.tag].push(obj);
+  }
+
+  if (node.crashPart) {
+    crashParts.push({
+      id: node.id,
+      object: obj,
+      spec: node.crashPart,
+    });
+  }
+
+  if (node.children) {
+    for (const child of node.children) {
+      obj.add(
+        buildCompiledPart(
+          child,
+          materials,
+          tags,
+          crashParts,
+          hinges,
+          seats,
+          defaultCastShadow,
+          defaultReceiveShadow,
+          experimentalEnabled,
+          showSeatMarkers,
+        ),
+      );
+    }
+  }
+
+  return obj;
+}
+
 export function buildJsonModel(
   asset: ProceduralModelAsset,
   textureMap: Record<string, THREE.Texture>,
@@ -432,21 +540,40 @@ export function buildJsonModel(
   const hinges: Record<string, BuiltHingeRef> = {};
   const seats: BuiltSeatRef[] = [];
 
-  for (const part of asset.parts) {
-    root.add(
-      buildPart(
-        part,
-        materials,
-        tags,
-        crashParts,
-        hinges,
-        seats,
-        defaultCastShadow,
-        defaultReceiveShadow,
-        experimentalEnabled,
-        showSeatMarkers,
-      ),
-    );
+  if (asset.compiledBinary && asset.parts.length === 0) {
+    for (const node of asset.compiledBinary.rootNodes) {
+      root.add(
+        buildCompiledPart(
+          node,
+          materials,
+          tags,
+          crashParts,
+          hinges,
+          seats,
+          defaultCastShadow,
+          defaultReceiveShadow,
+          experimentalEnabled,
+          showSeatMarkers,
+        ),
+      );
+    }
+  } else {
+    for (const part of asset.parts) {
+      root.add(
+        buildPart(
+          part,
+          materials,
+          tags,
+          crashParts,
+          hinges,
+          seats,
+          defaultCastShadow,
+          defaultReceiveShadow,
+          experimentalEnabled,
+          showSeatMarkers,
+        ),
+      );
+    }
   }
 
   seats.sort((a, b) => a.spec.slotIndex - b.spec.slotIndex);

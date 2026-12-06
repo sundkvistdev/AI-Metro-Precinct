@@ -31,6 +31,12 @@ const FACADE_STYLES: NonNullable<MapBuildingDef['facadeStyle']>[] = [
   'concrete',
   'limestone',
   'office',
+  'skyscraper',
+  'hospital',
+  'warehouse',
+  'parking_garage',
+  'civic_dome',
+  'townhouse',
   'station_hall',
   'station_glass',
   'trim',
@@ -209,7 +215,7 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
               <option value="">-- Click node sphere or pick --</option>
               {state.nodeList.map((n) => (
                 <option key={n.id} value={n.id}>
-                  #{n.id} [{(n.nodeType ?? 'junction').toUpperCase()}] ({n.x}, {n.z})
+                  #{n.id} [{(n.nodeType ?? 'junction').toUpperCase()}] ({n.x}, {n.y}, {n.z})
                   {n.hasCrosswalk ? ' · XWALK' : ''}
                   {n.priority && n.priority !== 'none'
                     ? ` · ${n.priority.toUpperCase()}`
@@ -220,7 +226,7 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
 
             {selN && (
               <div className="space-y-1.5 pt-0.5 text-[11px] font-mono-tabular">
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-4 gap-1">
                   <label className="space-y-0.5">
                     <span className="text-[10px] text-zinc-400">Node X</span>
                     <input
@@ -230,6 +236,21 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
                       onChange={(e) =>
                         controller?.updateSelectedNodeProps({
                           x: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-zinc-100 rounded-none"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-zinc-400">Elev Y</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={0}
+                      value={selN.y ?? 0.04}
+                      onChange={(e) =>
+                        controller?.updateSelectedNodeProps({
+                          y: Number(e.target.value),
                         })
                       }
                       className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-zinc-100 rounded-none"
@@ -250,7 +271,7 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
                     />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10px] text-zinc-400">Node Type</span>
+                    <span className="text-[10px] text-zinc-400">Type</span>
                     <select
                       value={selN.nodeType ?? 'junction'}
                       onChange={(e) =>
@@ -260,8 +281,8 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
                       }
                       className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-[10px] text-zinc-100 rounded-none"
                     >
-                      <option value="join">join (flow-through)</option>
-                      <option value="junction">junction (intersection)</option>
+                      <option value="join">join</option>
+                      <option value="junction">junction</option>
                     </select>
                   </label>
                 </div>
@@ -385,14 +406,127 @@ export const MapWorldEditorTab: React.FC<MapWorldEditorTabProps> = ({
               <option value="">-- Click any road segment in 3D or pick --</option>
               {state.edgeList.map((edge) => (
                 <option key={edge.index} value={edge.index}>
-                  Seg #{edge.index}: {edge.from} &lt;-&gt; {edge.to}{' '}
-                  {edge.ctrlX !== undefined ? '[CURVED]' : '[STRAIGHT]'}
+                  #{edge.index}: {edge.from} {edge.oneWay ? '->' : '<->'} {edge.to}{' '}
+                  ({edge.lanesForward ?? 1}+{edge.lanesBackward ?? 1}L, {edge.roadWidth ?? 14}m)
+                  {edge.isBridge ? ' [BRIDGE]' : ''}
+                  {edge.ctrlX !== undefined ? ' [CURVED]' : ''}
                 </option>
               ))}
             </select>
 
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => controller?.autoSmoothRoadCurves()}
+                className="border border-sky-500/70 bg-sky-800/45 py-1 text-[10px] font-medium text-sky-100 hover:bg-sky-700/65 cursor-pointer rounded-none"
+              >
+                Auto-Smooth Curves
+              </button>
+              <button
+                type="button"
+                onClick={() => controller?.smoothWeldJunctions()}
+                className="border border-indigo-500/70 bg-indigo-800/45 py-1 text-[10px] font-medium text-indigo-100 hover:bg-indigo-700/65 cursor-pointer rounded-none"
+              >
+                Weld Junctions &amp; Lanes
+              </button>
+            </div>
+
             {selE && state.selectedEdgeIndex !== null && (
               <div className="space-y-1.5 pt-0.5 text-[11px] font-mono-tabular">
+                <div className="grid grid-cols-3 gap-1">
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-zinc-400">Width (m)</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={6}
+                      max={36}
+                      value={selE.roadWidth ?? 14}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          roadWidth: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-zinc-100 rounded-none"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-zinc-400">Fwd Lanes</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={1}
+                      max={4}
+                      value={selE.lanesForward ?? 1}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          lanesForward: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-zinc-100 rounded-none"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[10px] text-zinc-400">Bwd Lanes</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={0}
+                      max={4}
+                      disabled={Boolean(selE.oneWay)}
+                      value={selE.oneWay ? 0 : selE.lanesBackward ?? 1}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          lanesBackward: Number(e.target.value),
+                        })
+                      }
+                      className="w-full border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-zinc-100 disabled:text-zinc-500 rounded-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-1 text-[10px] text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selE.oneWay)}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          oneWay: e.target.checked,
+                        })
+                      }
+                    />
+                    One-Way
+                  </label>
+                  <label className="flex items-center gap-1 text-[10px] text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selE.isBridge)}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          isBridge: e.target.checked,
+                        })
+                      }
+                    />
+                    Bridge Deck
+                  </label>
+                  {selE.isBridge && (
+                    <select
+                      value={selE.bridgeStyle ?? 'concrete'}
+                      onChange={(e) =>
+                        controller?.updateSelectedEdgeProps(state.selectedEdgeIndex!, {
+                          bridgeStyle: e.target.value as 'concrete' | 'steel_arch' | 'viaduct',
+                        })
+                      }
+                      className="border border-zinc-600 bg-zinc-900 px-1 py-0.5 text-[10px] text-zinc-100 rounded-none"
+                    >
+                      <option value="concrete">Concrete Span</option>
+                      <option value="steel_arch">Steel Arch</option>
+                      <option value="viaduct">Viaduct</option>
+                    </select>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-1.5 text-[10px] text-zinc-200 cursor-pointer">
                     <input

@@ -1,0 +1,737 @@
+{
+	"formatVersion": "1.5.0",
+	"packName": "metro_precinct_core",
+	"formatType": "compiled-pack",
+	"config": "/packages/metro_precinct_core/config/engine_config.json",
+	"map": "/packages/metro_precinct_core/maps/metro_default.json",
+	"defaultMap": "metro_default",
+	"maps": {
+		"metro_default": "/packages/metro_precinct_core/maps/metro_default.json",
+		"apex_bridge_metro": "/packages/metro_precinct_core/maps/apex_bridge_metro.json",
+		"harbor_industrial": "/packages/metro_precinct_core/maps/harbor_industrial.json"
+	},
+	"lightbars": {
+		"led_array": "/packages/metro_precinct_core/lightbars/led_array.json",
+		"halogen_flash": "/packages/metro_precinct_core/lightbars/halogen_flash.json",
+		"rotator_classic": "/packages/metro_precinct_core/lightbars/rotator_classic.json",
+		"vector_v_pods": "/packages/metro_precinct_core/lightbars/vector_v_pods.json",
+		"visor_stealth": "/packages/metro_precinct_core/lightbars/visor_stealth.json",
+		"mini_beacon": "/packages/metro_precinct_core/lightbars/mini_beacon.json"
+	},
+	"vehicles": {
+		"police_sedan": "/packages/metro_precinct_core/vehicles/police_sedan.json",
+		"police_suv": "/packages/metro_precinct_core/vehicles/police_suv.json",
+		"police_van": "/packages/metro_precinct_core/vehicles/police_van.json",
+		"police_apc": "/packages/metro_precinct_core/vehicles/police_apc.json",
+		"civilian_sedan": "/packages/metro_precinct_core/vehicles/civilian_sedan.json",
+		"civilian_hatch": "/packages/metro_precinct_core/vehicles/civilian_hatch.json",
+		"civilian_taxi": "/packages/metro_precinct_core/vehicles/civilian_taxi.json",
+		"civilian_van": "/packages/metro_precinct_core/vehicles/civilian_van.json"
+	},
+	"textures": {
+		"asphalt_road_v": "/packages/metro_precinct_core/textures/asphalt_road_v.png",
+		"asphalt_road_h": "/packages/metro_precinct_core/textures/asphalt_road_h.png",
+		"intersection_pad": "/packages/metro_precinct_core/textures/intersection_pad.png",
+		"sidewalk_paver": "/packages/metro_precinct_core/textures/sidewalk_paver.png",
+		"contact_shadow": "/packages/metro_precinct_core/textures/contact_shadow.png",
+		"police_door_decal": "/packages/metro_precinct_core/textures/police_door_decal.png",
+		"police_door_decal_navy": "/packages/metro_precinct_core/textures/police_door_decal_navy.png",
+		"police_door_decal_forest": "/packages/metro_precinct_core/textures/police_door_decal_forest.png",
+		"police_door_decal_slate": "/packages/metro_precinct_core/textures/police_door_decal_slate.png",
+		"police_door_decal_transport": "/packages/metro_precinct_core/textures/police_door_decal_transport.png",
+		"police_door_decal_swat": "/packages/metro_precinct_core/textures/police_door_decal_swat.png",
+		"precinct_sign": "/packages/metro_precinct_core/textures/precinct_sign.png",
+		"facade_brick": "/packages/metro_precinct_core/textures/facade_brick.png",
+		"facade_concrete": "/packages/metro_precinct_core/textures/facade_concrete.png",
+		"facade_limestone": "/packages/metro_precinct_core/textures/facade_limestone.png",
+		"facade_office": "/packages/metro_precinct_core/textures/facade_office.png",
+		"storefront_retail": "/packages/metro_precinct_core/textures/storefront_retail.png",
+		"light_halo": "/packages/metro_precinct_core/textures/light_halo.png",
+		"light_cookie_rotator": "/packages/metro_precinct_core/textures/light_cookie_rotator.png",
+		"roughness_asphalt": "/packages/metro_precinct_core/textures/roughness_asphalt.png",
+		"roughness_concrete": "/packages/metro_precinct_core/textures/roughness_concrete.png",
+		"facade_glass_tower": "/packages/metro_precinct_core/textures/facade_glass_tower.webp",
+		"facade_hospital": "/packages/metro_precinct_core/textures/facade_hospital.png",
+		"hospital_sign": "/packages/metro_precinct_core/textures/hospital_sign.png",
+		"facade_warehouse": "/packages/metro_precinct_core/textures/facade_warehouse.webp",
+		"facade_civic": "/packages/metro_precinct_core/textures/facade_civic.webp",
+		"facade_townhouse": "/packages/metro_precinct_core/textures/facade_townhouse.webp",
+		"asphalt_highway": "/packages/metro_precinct_core/textures/asphalt_highway.webp"
+	},
+	"models": {
+		"police_cruiser": "/packages/metro_precinct_core/models/police_cruiser.bobj",
+		"police_suv": "/packages/metro_precinct_core/models/police_suv.bobj",
+		"police_van": "/packages/metro_precinct_core/models/police_van.bobj",
+		"police_apc": "/packages/metro_precinct_core/models/police_apc.bobj",
+		"civilian_sedan": "/packages/metro_precinct_core/models/civilian_sedan.bobj",
+		"civilian_hatch": "/packages/metro_precinct_core/models/civilian_hatch.bobj",
+		"civilian_taxi": "/packages/metro_precinct_core/models/civilian_taxi.bobj",
+		"civilian_van": "/packages/metro_precinct_core/models/civilian_van.bobj",
+		"officer_humanoid": "/packages/metro_precinct_core/models/officer_humanoid.bobj",
+		"heavy_officer_humanoid": "/packages/metro_precinct_core/models/heavy_officer_humanoid.bobj",
+		"suspect_humanoid": "/packages/metro_precinct_core/models/suspect_humanoid.bobj",
+		"pedestrian_humanoid": "/packages/metro_precinct_core/models/pedestrian_humanoid.bobj",
+		"building_storefront": "/packages/metro_precinct_core/models/building_storefront.bobj",
+		"building_brick": "/packages/metro_precinct_core/models/building_brick.bobj",
+		"building_concrete": "/packages/metro_precinct_core/models/building_concrete.bobj",
+		"building_limestone": "/packages/metro_precinct_core/models/building_limestone.bobj",
+		"building_office": "/packages/metro_precinct_core/models/building_office.bobj",
+		"building_station_hall": "/packages/metro_precinct_core/models/building_station_hall.bobj",
+		"building_station_glass": "/packages/metro_precinct_core/models/building_station_glass.bobj",
+		"building_trim": "/packages/metro_precinct_core/models/building_trim.bobj",
+		"building_skyscraper": "/packages/metro_precinct_core/models/building_skyscraper.bobj",
+		"building_hospital": "/packages/metro_precinct_core/models/building_hospital.bobj",
+		"building_warehouse": "/packages/metro_precinct_core/models/building_warehouse.bobj",
+		"building_parking_garage": "/packages/metro_precinct_core/models/building_parking_garage.bobj",
+		"building_civic_dome": "/packages/metro_precinct_core/models/building_civic_dome.bobj",
+		"building_townhouse": "/packages/metro_precinct_core/models/building_townhouse.bobj",
+		"prop_fountain": "/packages/metro_precinct_core/models/prop_fountain.bobj",
+		"prop_sign": "/packages/metro_precinct_core/models/prop_sign.bobj",
+		"prop_beacon": "/packages/metro_precinct_core/models/prop_beacon.bobj",
+		"prop_tree": "/packages/metro_precinct_core/models/prop_tree.bobj",
+		"prop_streetlight": "/packages/metro_precinct_core/models/prop_streetlight.bobj",
+		"prop_road_sign": "/packages/metro_precinct_core/models/prop_road_sign.bobj"
+	},
+	"audio": {
+		"siren_standard_wail": "/packages/metro_precinct_core/audio/siren_standard_wail.wav",
+		"siren_aggressive_yelp": "/packages/metro_precinct_core/audio/siren_aggressive_yelp.wav",
+		"siren_phaser": "/packages/metro_precinct_core/audio/siren_phaser.wav",
+		"siren_hilo": "/packages/metro_precinct_core/audio/siren_hilo.wav",
+		"dispatch_chirp": "/packages/metro_precinct_core/audio/dispatch_chirp.wav",
+		"gunshot_police": "/packages/metro_precinct_core/audio/gunshot_police.wav",
+		"gunshot_suspect": "/packages/metro_precinct_core/audio/gunshot_suspect.wav",
+		"gunshot_rifle": "/packages/metro_precinct_core/audio/gunshot_rifle.wav",
+		"vehicle_crash": "/packages/metro_precinct_core/audio/vehicle_crash.wav",
+		"ped_impact": "/packages/metro_precinct_core/audio/ped_impact.wav"
+	},
+	"compiledAssets": {
+		"textures": {
+			"asphalt_road_v": {
+				"url": "/packages/metro_precinct_core/textures/asphalt_road_v.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"repeat": [
+					1,
+					6
+				],
+				"anisotropy": 8,
+				"byteSize": 40951
+			},
+			"asphalt_road_h": {
+				"url": "/packages/metro_precinct_core/textures/asphalt_road_h.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"repeat": [
+					6,
+					1
+				],
+				"anisotropy": 8,
+				"byteSize": 39957
+			},
+			"intersection_pad": {
+				"url": "/packages/metro_precinct_core/textures/intersection_pad.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 31345
+			},
+			"sidewalk_paver": {
+				"url": "/packages/metro_precinct_core/textures/sidewalk_paver.png",
+				"format": "png",
+				"width": 256,
+				"height": 256,
+				"colorSpace": "srgb",
+				"repeat": [
+					16,
+					16
+				],
+				"anisotropy": 8,
+				"byteSize": 12457
+			},
+			"contact_shadow": {
+				"url": "/packages/metro_precinct_core/textures/contact_shadow.png",
+				"format": "png",
+				"width": 128,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 4,
+				"byteSize": 5997
+			},
+			"police_door_decal": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1661
+			},
+			"police_door_decal_navy": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal_navy.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1700
+			},
+			"police_door_decal_forest": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal_forest.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1796
+			},
+			"police_door_decal_slate": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal_slate.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1670
+			},
+			"police_door_decal_transport": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal_transport.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1968
+			},
+			"police_door_decal_swat": {
+				"url": "/packages/metro_precinct_core/textures/police_door_decal_swat.png",
+				"format": "png",
+				"width": 256,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 1707
+			},
+			"precinct_sign": {
+				"url": "/packages/metro_precinct_core/textures/precinct_sign.png",
+				"format": "png",
+				"width": 512,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 2638
+			},
+			"facade_brick": {
+				"url": "/packages/metro_precinct_core/textures/facade_brick.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 7160
+			},
+			"facade_concrete": {
+				"url": "/packages/metro_precinct_core/textures/facade_concrete.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 8218
+			},
+			"facade_limestone": {
+				"url": "/packages/metro_precinct_core/textures/facade_limestone.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 7029
+			},
+			"facade_office": {
+				"url": "/packages/metro_precinct_core/textures/facade_office.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 6280
+			},
+			"storefront_retail": {
+				"url": "/packages/metro_precinct_core/textures/storefront_retail.png",
+				"format": "png",
+				"width": 512,
+				"height": 256,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 2932
+			},
+			"light_halo": {
+				"url": "/packages/metro_precinct_core/textures/light_halo.png",
+				"format": "png",
+				"width": 128,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 4,
+				"byteSize": 4553
+			},
+			"light_cookie_rotator": {
+				"url": "/packages/metro_precinct_core/textures/light_cookie_rotator.png",
+				"format": "png",
+				"width": 256,
+				"height": 256,
+				"colorSpace": "srgb",
+				"anisotropy": 4,
+				"byteSize": 44685
+			},
+			"roughness_asphalt": {
+				"url": "/packages/metro_precinct_core/textures/roughness_asphalt.png",
+				"format": "png",
+				"width": 256,
+				"height": 256,
+				"colorSpace": "linear",
+				"repeat": [
+					4,
+					4
+				],
+				"anisotropy": 4,
+				"byteSize": 21995
+			},
+			"roughness_concrete": {
+				"url": "/packages/metro_precinct_core/textures/roughness_concrete.png",
+				"format": "png",
+				"width": 256,
+				"height": 256,
+				"colorSpace": "linear",
+				"repeat": [
+					4,
+					4
+				],
+				"anisotropy": 4,
+				"byteSize": 21129
+			},
+			"facade_glass_tower": {
+				"url": "/packages/metro_precinct_core/textures/facade_glass_tower.webp",
+				"format": "webp",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 826
+			},
+			"facade_hospital": {
+				"url": "/packages/metro_precinct_core/textures/facade_hospital.png",
+				"format": "png",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 6100
+			},
+			"hospital_sign": {
+				"url": "/packages/metro_precinct_core/textures/hospital_sign.png",
+				"format": "png",
+				"width": 512,
+				"height": 128,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 2500
+			},
+			"facade_warehouse": {
+				"url": "/packages/metro_precinct_core/textures/facade_warehouse.webp",
+				"format": "webp",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 15002
+			},
+			"facade_civic": {
+				"url": "/packages/metro_precinct_core/textures/facade_civic.webp",
+				"format": "webp",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 380
+			},
+			"facade_townhouse": {
+				"url": "/packages/metro_precinct_core/textures/facade_townhouse.webp",
+				"format": "webp",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"anisotropy": 8,
+				"byteSize": 10084
+			},
+			"asphalt_highway": {
+				"url": "/packages/metro_precinct_core/textures/asphalt_highway.webp",
+				"format": "webp",
+				"width": 512,
+				"height": 512,
+				"colorSpace": "srgb",
+				"repeat": [
+					1,
+					6
+				],
+				"anisotropy": 8,
+				"byteSize": 24806
+			}
+		},
+		"audio": {
+			"siren_standard_wail": {
+				"url": "/packages/metro_precinct_core/audio/siren_standard_wail.wav",
+				"format": "wav",
+				"kind": "siren_sweep",
+				"gain": 0.18,
+				"durationSec": 2.380952380952381,
+				"loop": true,
+				"byteSize": 114330
+			},
+			"siren_aggressive_yelp": {
+				"url": "/packages/metro_precinct_core/audio/siren_aggressive_yelp.wav",
+				"format": "wav",
+				"kind": "siren_sweep",
+				"gain": 0.21,
+				"durationSec": 0.6451612903225806,
+				"loop": true,
+				"byteSize": 31012
+			},
+			"siren_phaser": {
+				"url": "/packages/metro_precinct_core/audio/siren_phaser.wav",
+				"format": "wav",
+				"kind": "siren_sweep",
+				"gain": 0.19,
+				"durationSec": 0.23809523809523808,
+				"loop": true,
+				"byteSize": 11472
+			},
+			"siren_hilo": {
+				"url": "/packages/metro_precinct_core/audio/siren_hilo.wav",
+				"format": "wav",
+				"kind": "siren_hilo",
+				"gain": 0.18,
+				"durationSec": 0.6451612903225806,
+				"loop": true,
+				"byteSize": 31012
+			},
+			"dispatch_chirp": {
+				"url": "/packages/metro_precinct_core/audio/dispatch_chirp.wav",
+				"format": "wav",
+				"kind": "chirp_sequence",
+				"gain": 0.14,
+				"durationSec": 0.19,
+				"loop": false,
+				"byteSize": 9164
+			},
+			"gunshot_police": {
+				"url": "/packages/metro_precinct_core/audio/gunshot_police.wav",
+				"format": "wav",
+				"kind": "filtered_noise_burst",
+				"gain": 1.35,
+				"durationSec": 0.26,
+				"loop": false,
+				"byteSize": 12524
+			},
+			"gunshot_suspect": {
+				"url": "/packages/metro_precinct_core/audio/gunshot_suspect.wav",
+				"format": "wav",
+				"kind": "filtered_noise_burst",
+				"gain": 1.25,
+				"durationSec": 0.25,
+				"loop": false,
+				"byteSize": 12044
+			},
+			"gunshot_rifle": {
+				"url": "/packages/metro_precinct_core/audio/gunshot_rifle.wav",
+				"format": "wav",
+				"kind": "filtered_noise_burst",
+				"gain": 1.55,
+				"durationSec": 0.34,
+				"loop": false,
+				"byteSize": 16364
+			},
+			"vehicle_crash": {
+				"url": "/packages/metro_precinct_core/audio/vehicle_crash.wav",
+				"format": "wav",
+				"kind": "filtered_noise_burst",
+				"gain": 0.34,
+				"durationSec": 0.32,
+				"loop": false,
+				"byteSize": 15404
+			},
+			"ped_impact": {
+				"url": "/packages/metro_precinct_core/audio/ped_impact.wav",
+				"format": "wav",
+				"kind": "filtered_noise_burst",
+				"gain": 0.42,
+				"durationSec": 0.19,
+				"loop": false,
+				"byteSize": 9164
+			}
+		},
+		"models": {
+			"police_cruiser": {
+				"url": "/packages/metro_precinct_core/models/police_cruiser.bobj",
+				"format": "bobj",
+				"rawBytes": 49681,
+				"compressedBytes": 32720,
+				"vertexCount": 2048,
+				"triangleCount": 1868
+			},
+			"police_suv": {
+				"url": "/packages/metro_precinct_core/models/police_suv.bobj",
+				"format": "bobj",
+				"rawBytes": 51965,
+				"compressedBytes": 33942,
+				"vertexCount": 2144,
+				"triangleCount": 1916
+			},
+			"police_van": {
+				"url": "/packages/metro_precinct_core/models/police_van.bobj",
+				"format": "bobj",
+				"rawBytes": 52522,
+				"compressedBytes": 34407,
+				"vertexCount": 2144,
+				"triangleCount": 1916
+			},
+			"police_apc": {
+				"url": "/packages/metro_precinct_core/models/police_apc.bobj",
+				"format": "bobj",
+				"rawBytes": 55418,
+				"compressedBytes": 36108,
+				"vertexCount": 2278,
+				"triangleCount": 2008
+			},
+			"civilian_sedan": {
+				"url": "/packages/metro_precinct_core/models/civilian_sedan.bobj",
+				"format": "bobj",
+				"rawBytes": 19146,
+				"compressedBytes": 11831,
+				"vertexCount": 776,
+				"triangleCount": 572
+			},
+			"civilian_hatch": {
+				"url": "/packages/metro_precinct_core/models/civilian_hatch.bobj",
+				"format": "bobj",
+				"rawBytes": 16420,
+				"compressedBytes": 10255,
+				"vertexCount": 680,
+				"triangleCount": 524
+			},
+			"civilian_taxi": {
+				"url": "/packages/metro_precinct_core/models/civilian_taxi.bobj",
+				"format": "bobj",
+				"rawBytes": 17125,
+				"compressedBytes": 10674,
+				"vertexCount": 704,
+				"triangleCount": 536
+			},
+			"civilian_van": {
+				"url": "/packages/metro_precinct_core/models/civilian_van.bobj",
+				"format": "bobj",
+				"rawBytes": 19103,
+				"compressedBytes": 11627,
+				"vertexCount": 800,
+				"triangleCount": 584
+			},
+			"officer_humanoid": {
+				"url": "/packages/metro_precinct_core/models/officer_humanoid.bobj",
+				"format": "bobj",
+				"rawBytes": 22876,
+				"compressedBytes": 15278,
+				"vertexCount": 950,
+				"triangleCount": 996
+			},
+			"heavy_officer_humanoid": {
+				"url": "/packages/metro_precinct_core/models/heavy_officer_humanoid.bobj",
+				"format": "bobj",
+				"rawBytes": 29402,
+				"compressedBytes": 19874,
+				"vertexCount": 1227,
+				"triangleCount": 1368
+			},
+			"suspect_humanoid": {
+				"url": "/packages/metro_precinct_core/models/suspect_humanoid.bobj",
+				"format": "bobj",
+				"rawBytes": 23365,
+				"compressedBytes": 16387,
+				"vertexCount": 973,
+				"triangleCount": 1228
+			},
+			"pedestrian_humanoid": {
+				"url": "/packages/metro_precinct_core/models/pedestrian_humanoid.bobj",
+				"format": "bobj",
+				"rawBytes": 11742,
+				"compressedBytes": 7894,
+				"vertexCount": 483,
+				"triangleCount": 500
+			},
+			"building_storefront": {
+				"url": "/packages/metro_precinct_core/models/building_storefront.bobj",
+				"format": "bobj",
+				"rawBytes": 3436,
+				"compressedBytes": 1994,
+				"vertexCount": 120,
+				"triangleCount": 60
+			},
+			"building_brick": {
+				"url": "/packages/metro_precinct_core/models/building_brick.bobj",
+				"format": "bobj",
+				"rawBytes": 1480,
+				"compressedBytes": 958,
+				"vertexCount": 48,
+				"triangleCount": 24
+			},
+			"building_concrete": {
+				"url": "/packages/metro_precinct_core/models/building_concrete.bobj",
+				"format": "bobj",
+				"rawBytes": 1492,
+				"compressedBytes": 963,
+				"vertexCount": 48,
+				"triangleCount": 24
+			},
+			"building_limestone": {
+				"url": "/packages/metro_precinct_core/models/building_limestone.bobj",
+				"format": "bobj",
+				"rawBytes": 1453,
+				"compressedBytes": 936,
+				"vertexCount": 48,
+				"triangleCount": 24
+			},
+			"building_office": {
+				"url": "/packages/metro_precinct_core/models/building_office.bobj",
+				"format": "bobj",
+				"rawBytes": 2060,
+				"compressedBytes": 1252,
+				"vertexCount": 72,
+				"triangleCount": 36
+			},
+			"building_station_hall": {
+				"url": "/packages/metro_precinct_core/models/building_station_hall.bobj",
+				"format": "bobj",
+				"rawBytes": 1393,
+				"compressedBytes": 890,
+				"vertexCount": 48,
+				"triangleCount": 24
+			},
+			"building_station_glass": {
+				"url": "/packages/metro_precinct_core/models/building_station_glass.bobj",
+				"format": "bobj",
+				"rawBytes": 762,
+				"compressedBytes": 552,
+				"vertexCount": 24,
+				"triangleCount": 12
+			},
+			"building_trim": {
+				"url": "/packages/metro_precinct_core/models/building_trim.bobj",
+				"format": "bobj",
+				"rawBytes": 740,
+				"compressedBytes": 537,
+				"vertexCount": 24,
+				"triangleCount": 12
+			},
+			"building_skyscraper": {
+				"url": "/packages/metro_precinct_core/models/building_skyscraper.bobj",
+				"format": "bobj",
+				"rawBytes": 10247,
+				"compressedBytes": 6518,
+				"vertexCount": 435,
+				"triangleCount": 376
+			},
+			"building_hospital": {
+				"url": "/packages/metro_precinct_core/models/building_hospital.bobj",
+				"format": "bobj",
+				"rawBytes": 7657,
+				"compressedBytes": 4713,
+				"vertexCount": 312,
+				"triangleCount": 214
+			},
+			"building_warehouse": {
+				"url": "/packages/metro_precinct_core/models/building_warehouse.bobj",
+				"format": "bobj",
+				"rawBytes": 7335,
+				"compressedBytes": 4486,
+				"vertexCount": 308,
+				"triangleCount": 212
+			},
+			"building_parking_garage": {
+				"url": "/packages/metro_precinct_core/models/building_parking_garage.bobj",
+				"format": "bobj",
+				"rawBytes": 6560,
+				"compressedBytes": 3434,
+				"vertexCount": 264,
+				"triangleCount": 132
+			},
+			"building_civic_dome": {
+				"url": "/packages/metro_precinct_core/models/building_civic_dome.bobj",
+				"format": "bobj",
+				"rawBytes": 17504,
+				"compressedBytes": 12993,
+				"vertexCount": 777,
+				"triangleCount": 888
+			},
+			"building_townhouse": {
+				"url": "/packages/metro_precinct_core/models/building_townhouse.bobj",
+				"format": "bobj",
+				"rawBytes": 4290,
+				"compressedBytes": 2353,
+				"vertexCount": 168,
+				"triangleCount": 84
+			},
+			"prop_fountain": {
+				"url": "/packages/metro_precinct_core/models/prop_fountain.bobj",
+				"format": "bobj",
+				"rawBytes": 4974,
+				"compressedBytes": 3480,
+				"vertexCount": 226,
+				"triangleCount": 208
+			},
+			"prop_sign": {
+				"url": "/packages/metro_precinct_core/models/prop_sign.bobj",
+				"format": "bobj",
+				"rawBytes": 842,
+				"compressedBytes": 608,
+				"vertexCount": 24,
+				"triangleCount": 12
+			},
+			"prop_beacon": {
+				"url": "/packages/metro_precinct_core/models/prop_beacon.bobj",
+				"format": "bobj",
+				"rawBytes": 6274,
+				"compressedBytes": 4733,
+				"vertexCount": 259,
+				"triangleCount": 384
+			},
+			"prop_tree": {
+				"url": "/packages/metro_precinct_core/models/prop_tree.bobj",
+				"format": "bobj",
+				"rawBytes": 6210,
+				"compressedBytes": 4741,
+				"vertexCount": 255,
+				"triangleCount": 380
+			},
+			"prop_streetlight": {
+				"url": "/packages/metro_precinct_core/models/prop_streetlight.bobj",
+				"format": "bobj",
+				"rawBytes": 1689,
+				"compressedBytes": 1154,
+				"vertexCount": 62,
+				"triangleCount": 44
+			},
+			"prop_road_sign": {
+				"url": "/packages/metro_precinct_core/models/prop_road_sign.bobj",
+				"format": "bobj",
+				"rawBytes": 1607,
+				"compressedBytes": 1098,
+				"vertexCount": 62,
+				"triangleCount": 44
+			}
+		}
+	}
+}

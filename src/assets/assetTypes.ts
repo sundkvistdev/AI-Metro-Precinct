@@ -16,6 +16,7 @@ export interface ImportedMediaAsset {
 export interface AssetManifest {
   formatVersion: string;
   packName: string;
+  formatType?: 'jdata-source' | 'compiled-pack';
   config: string;
   map: string;
   defaultMap?: string;
@@ -26,6 +27,44 @@ export interface AssetManifest {
   textures: Record<string, string>;
   models: Record<string, string>;
   audio: Record<string, string>;
+  compiledAssets?: {
+    textures?: Record<
+      string,
+      {
+        url: string;
+        format: 'png' | 'webp';
+        width: number;
+        height: number;
+        colorSpace: 'srgb' | 'linear';
+        repeat?: [number, number];
+        anisotropy?: number;
+        byteSize?: number;
+      }
+    >;
+    audio?: Record<
+      string,
+      {
+        url: string;
+        format: 'wav' | 'mp3';
+        kind: ProceduralAudioAsset['kind'];
+        gain: number;
+        durationSec?: number;
+        loop?: boolean;
+        byteSize?: number;
+      }
+    >;
+    models?: Record<
+      string,
+      {
+        url: string;
+        format: 'bobj';
+        rawBytes?: number;
+        compressedBytes?: number;
+        vertexCount?: number;
+        triangleCount?: number;
+      }
+    >;
+  };
   media?: Record<
     string,
     {
@@ -565,6 +604,10 @@ export interface ProceduralTextureAsset {
   width: number;
   height: number;
   colorSpace: 'srgb' | 'linear';
+  targetFormat?: 'png' | 'webp';
+  compiledUrl?: string;
+  compiledFormat?: 'png' | 'webp';
+  compiledImage?: HTMLImageElement | HTMLCanvasElement;
   repeat?: [number, number];
   anisotropy?: number;
   layers: TextureLayerOp[];
@@ -702,6 +745,41 @@ export interface ModelFlagsDef {
   customTags?: string[];
 }
 
+export interface CompiledBinaryMeshNode {
+  id: string;
+  tag?: string;
+  kind: 'group' | 'mesh';
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+  materialRef?: string;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+  visible?: boolean;
+  crashPart?: CrashPartSpec;
+  hinge?: HingePartSpec;
+  seat?: SeatPartSpec;
+  positions?: Float32Array;
+  normals?: Float32Array;
+  uvs?: Float32Array;
+  indices?: Uint32Array;
+  children?: CompiledBinaryMeshNode[];
+}
+
+export interface CompiledBinaryModelData {
+  format: 'smbf-v1';
+  id: string;
+  seed: number;
+  flags?: ModelFlagsDef;
+  materials: Record<string, ModelMaterialDef>;
+  rootNodes: CompiledBinaryMeshNode[];
+  stats?: {
+    rawBytes: number;
+    compressedBytes: number;
+    vertexCount: number;
+    triangleCount: number;
+  };
+}
+
 export interface ProceduralModelAsset {
   format: 'jdata-model-v1' | 'jdata-model-v2';
   id: string;
@@ -709,6 +787,8 @@ export interface ProceduralModelAsset {
   flags?: ModelFlagsDef;
   materials: Record<string, ModelMaterialDef>;
   parts: ModelPartDef[];
+  compiledUrl?: string;
+  compiledBinary?: CompiledBinaryModelData;
 }
 
 export type RoadNodeType = 'join' | 'junction';
@@ -718,6 +798,7 @@ export interface MapRoadNodeDef {
   id: number;
   x: number;
   z: number;
+  y?: number;
   label?: string;
   nodeType?: RoadNodeType;
   hasCrosswalk?: boolean;
@@ -729,6 +810,13 @@ export interface MapRoadEdgeDef {
   to: number;
   ctrlX?: number;
   ctrlZ?: number;
+  roadWidth?: number;
+  lanesForward?: number;
+  lanesBackward?: number;
+  oneWay?: boolean;
+  isBridge?: boolean;
+  bridgeStyle?: 'concrete' | 'steel_arch' | 'viaduct';
+  smoothCurve?: boolean;
 }
 
 export interface MapZoneDef {
@@ -760,6 +848,12 @@ export interface MapBuildingDef {
     | 'concrete'
     | 'limestone'
     | 'office'
+    | 'skyscraper'
+    | 'hospital'
+    | 'warehouse'
+    | 'parking_garage'
+    | 'civic_dome'
+    | 'townhouse'
     | 'station_hall'
     | 'station_glass'
     | 'trim'
@@ -904,6 +998,10 @@ export interface ProceduralAudioAsset {
     | 'chirp_sequence'
     | 'filtered_noise_burst'
     | 'audio_clip';
+  targetFormat?: 'wav' | 'mp3';
+  compiledUrl?: string;
+  compiledFormat?: 'wav' | 'mp3';
+  loopDurationSec?: number;
   gain: number;
   siren?: {
     waveform1: OscillatorType;

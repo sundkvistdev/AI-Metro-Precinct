@@ -15,6 +15,7 @@ import {
   ProceduralTextureAsset,
   VehicleAssetDef,
 } from './assetTypes';
+import { decodeBobjBinaryModel } from './binaryModelDecoder';
 import { simEventLog } from './simEventLog';
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -607,7 +608,7 @@ export function revokeMediaObjectUrls(media: Record<string, ImportedMediaAsset>)
 }
 
 export async function loadJsonAssetBundle(
-  manifestUrl = '/jdataassets/manifest.json',
+  manifestUrl = '/packages/metro_precinct_core/pack.json',
 ): Promise<AssetLoadResult> {
   const issues: AssetIssue[] = [];
 
@@ -798,6 +799,33 @@ export async function loadJsonAssetBundle(
     Promise.all(
       Object.entries(manifest.textures ?? {}).map(async ([key, path]) => {
         try {
+          const isImageUrl = /\.(png|webp|jpe?g)(\?.*)?$/i.test(path);
+          const compiledMeta = manifest.compiledAssets?.textures?.[key];
+          if (isImageUrl || compiledMeta) {
+            const res = await fetch(path, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled texture ${path}`);
+            const blob = await res.blob();
+            const objUrl = URL.createObjectURL(blob);
+            const img = await decodeImageElement(objUrl);
+            URL.revokeObjectURL(objUrl);
+            const extFmt = path.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
+            textures[key] = {
+              format: 'jdata-texture-v2',
+              id: key,
+              seed: 1,
+              width: compiledMeta?.width ?? (img.naturalWidth || img.width || 256),
+              height: compiledMeta?.height ?? (img.naturalHeight || img.height || 256),
+              colorSpace: compiledMeta?.colorSpace ?? 'srgb',
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: path,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              compiledImage: img,
+              repeat: compiledMeta?.repeat,
+              anisotropy: compiledMeta?.anisotropy,
+              layers: [],
+            };
+            return;
+          }
           const data = await fetchJsonStrict<unknown>(path);
           if (!validateTextureAsset(data)) throw new Error('Invalid jdata-texture format.');
           textures[key] = data;
@@ -817,6 +845,24 @@ export async function loadJsonAssetBundle(
     Promise.all(
       Object.entries(manifest.models ?? {}).map(async ([key, path]) => {
         try {
+          const isBinaryModel = /\.bobj(\?.*)?$/i.test(path);
+          if (isBinaryModel || manifest.compiledAssets?.models?.[key]) {
+            const res = await fetch(path, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status} fetching compiled model ${path}`);
+            const buf = new Uint8Array(await res.arrayBuffer());
+            const decoded = decodeBobjBinaryModel(buf);
+            models[key] = {
+              format: 'jdata-model-v2',
+              id: decoded.id || key,
+              seed: decoded.seed,
+              flags: decoded.flags,
+              materials: decoded.materials,
+              parts: [],
+              compiledUrl: path,
+              compiledBinary: decoded,
+            };
+            return;
+          }
           const data = await fetchJsonStrict<unknown>(path);
           if (!validateModelAsset(data)) throw new Error('Invalid jdata-model format.');
           models[key] = data;
@@ -836,6 +882,23 @@ export async function loadJsonAssetBundle(
     Promise.all(
       Object.entries(manifest.audio ?? {}).map(async ([key, path]) => {
         try {
+          const isAudioFile = /\.(wav|mp3|ogg)(\?.*)?$/i.test(path);
+          const compiledMeta = manifest.compiledAssets?.audio?.[key];
+          if (isAudioFile || compiledMeta) {
+            const extFmt = path.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
+            audio[key] = {
+              format: 'jdata-audio-v2',
+              id: key,
+              seed: 1,
+              kind: compiledMeta?.kind ?? (key.startsWith('siren_') ? 'siren_sweep' : 'filtered_noise_burst'),
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: path,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              loopDurationSec: compiledMeta?.durationSec,
+              gain: compiledMeta?.gain ?? 0.35,
+            };
+            return;
+          }
           const data = await fetchJsonStrict<unknown>(path);
           if (!validateAudioAsset(data)) throw new Error('Invalid jdata-audio format.');
           audio[key] = data;
@@ -982,14 +1045,17 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
     };
   }
 
-  let manifestEntry: JSZip.JSZipObject | null = zip.file('manifest.json');
+  let manifestEntry: JSZip.JSZipObject | null = zip.file('manifest.json') ?? zip.file('pack.json');
   let manifestDir = '';
   if (!manifestEntry) {
     zip.forEach((relPath, entry) => {
       if (manifestEntry || entry.dir) return;
+      const lower = relPath.replace(/\\/g, '/').toLowerCase();
       if (
-        relPath.replace(/\\/g, '/').toLowerCase().endsWith('/manifest.json') ||
-        relPath.toLowerCase() === 'manifest.json'
+        lower.endsWith('/manifest.json') ||
+        lower === 'manifest.json' ||
+        lower.endsWith('/pack.json') ||
+        lower === 'pack.json'
       ) {
         manifestEntry = entry;
         const idx = relPath.lastIndexOf('/');
@@ -1004,7 +1070,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
       category: 'manifest',
       id: 'manifest',
       path: `${file.name}/manifest.json`,
-      message: 'ZIP pack does not contain a manifest.json file.',
+      message: 'ZIP pack does not contain a manifest.json or pack.json file.',
     };
     logAssetIssue(issue);
     issues.push(issue);
@@ -1012,7 +1078,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
       assets: null,
       config: null,
       issues,
-      fatalError: `Fatal Pack Error: "${file.name}" is missing manifest.json.`,
+      fatalError: `Fatal Pack Error: "${file.name}" is missing manifest.json / pack.json.`,
       sourceLabel: `ZIP: ${file.name}`,
     };
   }
@@ -1232,6 +1298,34 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
         try {
           const entry = findZipEntry(zip, manifestDir, path);
           if (!entry) throw new Error('File not found in ZIP');
+          const isImageFile = /\.(png|webp|jpe?g)(\?.*)?$/i.test(path);
+          const compiledMeta = manifest.compiledAssets?.textures?.[key];
+          if (isImageFile || compiledMeta) {
+            const bytes = await entry.async('uint8array');
+            const copy = new Uint8Array(bytes.byteLength);
+            copy.set(bytes);
+            const extFmt = path.toLowerCase().endsWith('.webp') ? 'webp' : 'png';
+            const mime = extFmt === 'webp' ? 'image/webp' : 'image/png';
+            const objUrl = URL.createObjectURL(new Blob([copy], { type: mime }));
+            const img = await decodeImageElement(objUrl);
+            URL.revokeObjectURL(objUrl);
+            textures[key] = {
+              format: 'jdata-texture-v2',
+              id: key,
+              seed: 1,
+              width: compiledMeta?.width ?? (img.naturalWidth || img.width || 256),
+              height: compiledMeta?.height ?? (img.naturalHeight || img.height || 256),
+              colorSpace: compiledMeta?.colorSpace ?? 'srgb',
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: path,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              compiledImage: img,
+              repeat: compiledMeta?.repeat,
+              anisotropy: compiledMeta?.anisotropy,
+              layers: [],
+            };
+            return;
+          }
           const parsed = JSON.parse(await entry.async('string')) as unknown;
           if (!validateTextureAsset(parsed)) throw new Error('Invalid texture JSON schema');
           textures[key] = parsed;
@@ -1253,6 +1347,22 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
         try {
           const entry = findZipEntry(zip, manifestDir, path);
           if (!entry) throw new Error('File not found in ZIP');
+          const isBinaryModel = /\.bobj(\?.*)?$/i.test(path);
+          if (isBinaryModel || manifest.compiledAssets?.models?.[key]) {
+            const bytes = await entry.async('uint8array');
+            const decoded = decodeBobjBinaryModel(bytes);
+            models[key] = {
+              format: 'jdata-model-v2',
+              id: decoded.id || key,
+              seed: decoded.seed,
+              flags: decoded.flags,
+              materials: decoded.materials,
+              parts: [],
+              compiledUrl: path,
+              compiledBinary: decoded,
+            };
+            return;
+          }
           const parsed = JSON.parse(await entry.async('string')) as unknown;
           if (!validateModelAsset(parsed)) throw new Error('Invalid model JSON schema');
           models[key] = parsed;
@@ -1274,6 +1384,33 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
         try {
           const entry = findZipEntry(zip, manifestDir, path);
           if (!entry) throw new Error('File not found in ZIP');
+          const isAudioFile = /\.(wav|mp3|ogg)(\?.*)?$/i.test(path);
+          const compiledMeta = manifest.compiledAssets?.audio?.[key];
+          if (isAudioFile || compiledMeta) {
+            const bytes = await entry.async('uint8array');
+            const extFmt = path.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav';
+            const mediaItem = await createMediaAssetFromBytes(
+              `__zip_audio_${key}`,
+              'audio',
+              path,
+              bytes,
+              undefined,
+              `${key}.${extFmt}`,
+            );
+            media[mediaItem.id] = mediaItem;
+            audio[key] = {
+              format: 'jdata-audio-v2',
+              id: key,
+              seed: 1,
+              kind: compiledMeta?.kind ?? (key.startsWith('siren_') ? 'siren_sweep' : 'filtered_noise_burst'),
+              targetFormat: compiledMeta?.format ?? extFmt,
+              compiledUrl: mediaItem.objectUrl,
+              compiledFormat: compiledMeta?.format ?? extFmt,
+              loopDurationSec: compiledMeta?.durationSec,
+              gain: compiledMeta?.gain ?? 0.35,
+            };
+            return;
+          }
           const parsed = JSON.parse(await entry.async('string')) as unknown;
           if (!validateAudioAsset(parsed)) throw new Error('Invalid audio JSON schema');
           audio[key] = parsed;
@@ -1349,8 +1486,108 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
   };
 }
 
+let cachedSourceManifestPromise: Promise<AssetManifest | null> | null = null;
+
+async function getSourceManifestCached(): Promise<AssetManifest | null> {
+  if (!cachedSourceManifestPromise) {
+    cachedSourceManifestPromise = fetchJsonStrict<AssetManifest>('/jdataassets/manifest.json').catch(
+      () => null,
+    );
+  }
+  return cachedSourceManifestPromise;
+}
+
+export async function hydrateCompiledModelSource(
+  id: string,
+  assets: LoadedJsonAssets,
+): Promise<boolean> {
+  const existing = assets.models[id];
+  if (!existing || existing.parts.length > 0) return false;
+  const srcManifest = await getSourceManifestCached();
+  const path = srcManifest?.models?.[id];
+  if (!path) return false;
+  try {
+    const raw = await fetchJsonStrict<unknown>(path);
+    if (!validateModelAsset(raw)) return false;
+    // Re-check in case user already began editing
+    if (assets.models[id]?.parts.length === 0) {
+      assets.models[id] = {
+        ...raw,
+        compiledBinary: existing.compiledBinary,
+        compiledUrl: existing.compiledUrl,
+      };
+      return true;
+    }
+  } catch {
+    // ignore missing source json
+  }
+  return false;
+}
+
+export async function hydrateCompiledTextureSource(
+  id: string,
+  assets: LoadedJsonAssets,
+): Promise<boolean> {
+  const existing = assets.textures[id];
+  if (!existing || existing.layers.length > 0) return false;
+  const srcManifest = await getSourceManifestCached();
+  const path = srcManifest?.textures?.[id];
+  if (!path) return false;
+  try {
+    const raw = await fetchJsonStrict<unknown>(path);
+    if (!validateTextureAsset(raw)) return false;
+    if (assets.textures[id]?.layers.length === 0) {
+      assets.textures[id] = {
+        ...raw,
+        compiledImage: existing.compiledImage,
+        compiledUrl: existing.compiledUrl,
+        compiledFormat: existing.compiledFormat,
+      };
+      return true;
+    }
+  } catch {
+    // ignore missing source json
+  }
+  return false;
+}
+
+export async function hydrateCompiledAudioSource(
+  id: string,
+  assets: LoadedJsonAssets,
+): Promise<boolean> {
+  const existing = assets.audio[id];
+  if (!existing || existing.siren || existing.chirp || existing.noiseBurst || existing.clip) {
+    return false;
+  }
+  const srcManifest = await getSourceManifestCached();
+  const path = srcManifest?.audio?.[id];
+  if (!path) return false;
+  try {
+    const raw = await fetchJsonStrict<unknown>(path);
+    if (!validateAudioAsset(raw)) return false;
+    const cur = assets.audio[id];
+    if (cur && !cur.siren && !cur.chirp && !cur.noiseBurst && !cur.clip) {
+      assets.audio[id] = {
+        ...raw,
+        compiledUrl: cur.compiledUrl,
+        compiledFormat: cur.compiledFormat,
+      };
+      return true;
+    }
+  } catch {
+    // ignore missing source json
+  }
+  return false;
+}
+
 export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<Blob> {
   const zip = new JSZip();
+
+  await Promise.all([
+    ...Object.keys(assets.models).map((id) => hydrateCompiledModelSource(id, assets)),
+    ...Object.keys(assets.textures).map((id) => hydrateCompiledTextureSource(id, assets)),
+    ...Object.keys(assets.audio).map((id) => hydrateCompiledAudioSource(id, assets)),
+  ]);
 
   syncMapOwnedConfig(assets.map, assets.config);
   const allMaps: Record<string, CustomMapAsset> = {
@@ -1360,8 +1597,9 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
   const primaryId = assets.activeMapId || assets.map.id || Object.keys(allMaps)[0] || 'metro_default';
   const primaryMapRel = `maps/${primaryId}.json`;
 
+  const mediaKeys = Object.keys(assets.media ?? {}).filter((k) => !k.startsWith('__zip_audio_'));
   const hasMaterials = Object.keys(assets.materials ?? {}).length > 0;
-  const hasMedia = Object.keys(assets.media ?? {}).length > 0;
+  const hasMedia = mediaKeys.length > 0;
   const hasLightbars = Object.keys(assets.lightbars ?? {}).length > 0;
   const hasVehicles = Object.keys(assets.vehicleDefs ?? {}).length > 0;
 
@@ -1417,23 +1655,27 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
   for (const [id, tex] of Object.entries(assets.textures)) {
     const rel = `textures/${id}.json`;
     exportedManifest.textures[id] = rel;
-    zip.file(rel, JSON.stringify(tex, null, 2));
+    const { compiledImage: _ci, compiledUrl: _cu, compiledFormat: _cf, ...cleanTex } = tex;
+    zip.file(rel, JSON.stringify(cleanTex, null, 2));
   }
 
   for (const [id, model] of Object.entries(assets.models)) {
     const rel = `models/${id}.json`;
     exportedManifest.models[id] = rel;
-    zip.file(rel, JSON.stringify(model, null, 2));
+    const { compiledBinary: _cb, compiledUrl: _cu, ...cleanModel } = model;
+    zip.file(rel, JSON.stringify(cleanModel, null, 2));
   }
 
-  for (const [id, audio] of Object.entries(assets.audio)) {
+  for (const [id, aud] of Object.entries(assets.audio)) {
     const rel = `audio/${id}.json`;
     exportedManifest.audio[id] = rel;
-    zip.file(rel, JSON.stringify(audio, null, 2));
+    const { compiledUrl: _cu, compiledFormat: _cf, ...cleanAudio } = aud;
+    zip.file(rel, JSON.stringify(cleanAudio, null, 2));
   }
 
   if (hasMedia && exportedManifest.media) {
-    for (const [id, item] of Object.entries(assets.media)) {
+    for (const id of mediaKeys) {
+      const item = assets.media[id];
       const safeName = (item.filename || `${id}.${item.kind === 'image' ? 'png' : 'wav'}`)
         .replace(/[^a-zA-Z0-9._-]+/g, '_');
       const rel = item.path.startsWith('media/') ? item.path : `media/${safeName}`;

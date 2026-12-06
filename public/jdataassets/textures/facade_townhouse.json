@@ -1,0 +1,33 @@
+{
+	"format": "jdata-texture-v2",
+	"id": "facade_townhouse",
+	"seed": 721106,
+	"width": 512,
+	"height": 512,
+	"colorSpace": "srgb",
+	"targetFormat": "webp",
+	"anisotropy": 8,
+	"layers": [
+		{ "op": "fill", "color": "#7c3f2c" },
+		{
+			"op": "noise_speckle",
+			"seedOffset": 9,
+			"count": 2500,
+			"size": 3,
+			"minRgb": [95, 45, 32],
+			"maxRgb": [145, 76, 56],
+			"alpha": 0.55
+		},
+		{
+			"op": "facade_windows",
+			"seedOffset": 31,
+			"cols": 6,
+			"rows": 4,
+			"trimColor": "#d6d3d1",
+			"frameColor": "#292524",
+			"litChance": 0.4,
+			"litColor": "#fcd34d",
+			"coolColors": ["#334155", "#1e293b"]
+		}
+	]
+}

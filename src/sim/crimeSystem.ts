@@ -12,6 +12,7 @@ import { StaticObstacleBVH } from './bvh';
 import { CombatSystem } from './combatSystem';
 import {
   AvoidanceVehicleProxy,
+  ImpatienceReverseState,
   computeAvoidanceSteerAndSpeed,
   updateImpatienceAndReverse,
 } from './drivingAvoidance';
@@ -459,6 +460,9 @@ export function spawnCrime(params: SpawnCrimeParams): ActiveCrime | null {
     vehicleNodeId,
     vehicleNextNodeId,
     vehicleTurnApex: null,
+    vehicleLaneIndex: crimeCounter % 2,
+    vehicleLaneLateralPos: undefined,
+    vehicleLaneChangeCooldown: 0,
     vehiclePinnedTimer: 0,
     vehicleStuckTimer: 0,
     vehicleImpatience: 0,
@@ -671,6 +675,9 @@ export function promoteCivilianToPursuit(
     vehicleNodeId: civilian.currentNodeId,
     vehicleNextNodeId: civilian.nextNodeId,
     vehicleTurnApex: null,
+    vehicleLaneIndex: civilian.laneIndex ?? (crimeCounter % 2),
+    vehicleLaneLateralPos: civilian.laneLateralPos,
+    vehicleLaneChangeCooldown: 0,
     vehiclePinnedTimer: 0,
     vehicleStuckTimer: 0,
     vehicleImpatience: 0,
@@ -855,7 +862,12 @@ export function updateGetawayVehicle(
       6,
       dt,
     );
-    crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
+    crime.vehiclePos.y = THREE.MathUtils.damp(
+      crime.vehiclePos.y,
+      getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface, crime.vehiclePos.y),
+      14,
+      dt,
+    );
     crime.vehicleRig!.root.position.copy(crime.vehiclePos);
     crime.vehicleRig!.root.rotation.y = crime.vehicleYaw;
     bailOutGetawaySuspect(
@@ -877,36 +889,104 @@ export function updateGetawayVehicle(
   const nextNode = roadGraph.getNodeById(crime.vehicleNextNodeId) ?? currNode;
   if (!currNode || !nextNode) return;
 
+  crime.vehicleLaneChangeCooldown = Math.max(0, (crime.vehicleLaneChangeCooldown ?? 0) - dt);
+  const curLaneIdx = crime.vehicleLaneIndex ?? 0;
+  let edgeInfo = roadGraph.getEdgeLaneInfo(currNode.id, nextNode.id, curLaneIdx);
+
   const exitSample = roadGraph.sampleDirectedEdge(currNode, nextNode, 0.94);
   const ux = exitSample.tx;
   const uz = exitSample.tz;
-  const rx = -uz * laneOffset;
-  const rz = ux * laneOffset;
+  const vehFwdX = Math.sin(crime.vehicleYaw);
+  const vehFwdZ = Math.cos(crime.vehicleYaw);
+  const vehRightX = Math.cos(crime.vehicleYaw);
+  const vehRightZ = -Math.sin(crime.vehicleYaw);
+
+  // Aggressive multi-lane weaving around slower vehicles ahead
+  if (!crime.vehicleTurnApex && edgeInfo.dirLanes >= 2 && (crime.vehicleLaneChangeCooldown ?? 0) <= 0) {
+    const progNow = roadGraph.findDirectedEdgeProgress(
+      crime.vehiclePos.x,
+      crime.vehiclePos.z,
+      currNode,
+      nextNode,
+    );
+    const roadRightX = -progNow.tz;
+    const roadRightZ = progNow.tx;
+    let blockedAhead = false;
+    for (const other of allVehicles) {
+      if (other.id === `getaway-${crime.id}`) continue;
+      const odx = other.x - crime.vehiclePos.x;
+      const odz = other.z - crime.vehiclePos.z;
+      const fwdD = odx * vehFwdX + odz * vehFwdZ;
+      if (fwdD < 2.5 || fwdD > 18.0) continue;
+      const latD = Math.abs(odx * vehRightX + odz * vehRightZ);
+      if (latD < edgeInfo.laneWidth * 0.65 && other.speed < Math.abs(crime.vehicleSpeed) + 1.0) {
+        blockedAhead = true;
+        break;
+      }
+    }
+    if (blockedAhead) {
+      const candLane = (edgeInfo.clampedLane + 1) % edgeInfo.dirLanes;
+      const candInfo = roadGraph.getEdgeLaneInfo(currNode.id, nextNode.id, candLane);
+      let candClear = true;
+      for (const other of allVehicles) {
+        if (other.id === `getaway-${crime.id}`) continue;
+        const odx = other.x - crime.vehiclePos.x;
+        const odz = other.z - crime.vehiclePos.z;
+        const fwdD = odx * progNow.tx + odz * progNow.tz;
+        if (fwdD < -7.5 || fwdD > 14.0) continue;
+        const otherLat = (other.x - progNow.projX) * roadRightX + (other.z - progNow.projZ) * roadRightZ;
+        if (Math.abs(otherLat - candInfo.laneOffset) < candInfo.laneWidth * 0.68) {
+          candClear = false;
+          break;
+        }
+      }
+      if (candClear) {
+        crime.vehicleLaneIndex = candLane;
+        crime.vehicleLaneChangeCooldown = 1.8;
+        edgeInfo = candInfo;
+      }
+    }
+  }
+
+  if (crime.vehicleLaneLateralPos === undefined) {
+    crime.vehicleLaneLateralPos = edgeInfo.laneOffset;
+  }
+  crime.vehicleLaneLateralPos = THREE.MathUtils.damp(
+    crime.vehicleLaneLateralPos,
+    edgeInfo.laneOffset,
+    5.4,
+    dt,
+  );
+
+  const laneOff = crime.vehicleLaneLateralPos;
+  const rx = -uz * laneOff;
+  const rz = ux * laneOff;
 
   const endTargetX = nextNode.x - ux * 7.5 + rx;
   const endTargetZ = nextNode.z - uz * 7.5 + rz;
   let targetX = endTargetX;
   let targetZ = endTargetZ;
 
+  const lookDist = THREE.MathUtils.clamp(8.0 + Math.abs(crime.vehicleSpeed) * 0.36, 8.0, 17.5);
+  const guidance = !crime.vehicleTurnApex
+    ? roadGraph.computeLaneFollowGuidance(
+        crime.vehiclePos.x,
+        crime.vehiclePos.z,
+        currNode,
+        nextNode,
+        crime.vehicleLaneIndex ?? 0,
+        lookDist,
+        laneOff - edgeInfo.laneOffset,
+        true,
+      )
+    : null;
+
   if (crime.vehicleTurnApex) {
     targetX = crime.vehicleTurnApex.x;
     targetZ = crime.vehicleTurnApex.z;
-  } else {
-    const prog = roadGraph.findDirectedEdgeProgress(
-      crime.vehiclePos.x,
-      crime.vehiclePos.z,
-      currNode,
-      nextNode,
-    );
-    if (prog.isCurved && prog.t < 0.85) {
-      const ahead = roadGraph.sampleDirectedEdge(
-        currNode,
-        nextNode,
-        Math.min(0.95, prog.t + 0.25),
-      );
-      targetX = ahead.x - ahead.tz * laneOffset;
-      targetZ = ahead.z + ahead.tx * laneOffset;
-    }
+  } else if (guidance && (guidance.progressT < 0.88 || nextNode.nodeType === 'join')) {
+    targetX = guidance.aimX;
+    targetZ = guidance.aimZ;
   }
 
   const dx = targetX - crime.vehiclePos.x;
@@ -915,12 +995,12 @@ export function updateGetawayVehicle(
   const endDist = crime.vehicleTurnApex
     ? dist
     : Math.hypot(endTargetX - crime.vehiclePos.x, endTargetZ - crime.vehiclePos.z);
-  const vehFwdX = Math.sin(crime.vehicleYaw);
-  const vehFwdZ = Math.cos(crime.vehicleYaw);
   const passedTarget =
+    !crime.vehicleTurnApex &&
     (endTargetX - crime.vehiclePos.x) * vehFwdX +
       (endTargetZ - crime.vehiclePos.z) * vehFwdZ <
-      -1.0 && endDist < 16;
+      -1.0 &&
+    endDist < 16;
 
   if (endDist < 5.5 || passedTarget) {
     if (crime.vehicleTurnApex) {
@@ -957,14 +1037,23 @@ export function updateGetawayVehicle(
 
       const afterNode = roadGraph.getNodeById(pick) ?? nextNode;
       const nextEntry = roadGraph.sampleDirectedEdge(nextNode, afterNode, 0.06);
-      const nrx = -nextEntry.tz * laneOffset;
-      const nrz = nextEntry.tx * laneOffset;
-
-      crime.vehicleTurnApex = new THREE.Vector3(
-        nextNode.x + (rx + nrx) * 0.5,
-        roadGraph.roadSurfaceY,
-        nextNode.z + (rz + nrz) * 0.5,
+      const nextEdgeLane = roadGraph.getEdgeLaneOffset(
+        nextNode.id,
+        afterNode.id,
+        false,
+        crime.vehicleLaneIndex ?? 0,
       );
+      const nrx = -nextEntry.tz * nextEdgeLane;
+      const nrz = nextEntry.tx * nextEdgeLane;
+      const turnDot = ux * nextEntry.tx + uz * nextEntry.tz;
+
+      if (nextNode.nodeType !== 'join' && turnDot < 0.92) {
+        crime.vehicleTurnApex = new THREE.Vector3(
+          nextNode.x + (rx + nrx) * 0.52,
+          nextNode.y,
+          nextNode.z + (rz + nrz) * 0.52,
+        );
+      }
       crime.vehicleNodeId = crime.vehicleNextNodeId;
       crime.vehicleNextNodeId = pick;
     }
@@ -972,42 +1061,66 @@ export function updateGetawayVehicle(
     const baseDesiredYaw = Math.atan2(dx, dz);
     const yawDiff = normalizeAngle(baseDesiredYaw - crime.vehicleYaw);
     const absYawDiff = Math.abs(yawDiff);
-    const cornerPenalty = absYawDiff > 0.85 ? 0.44 : absYawDiff > 0.38 ? 0.68 : 1.0;
+    const approachSlow =
+      !crime.vehicleTurnApex && endDist < 24 && nextNode.nodeType !== 'join'
+        ? THREE.MathUtils.clamp(0.54 + (endDist / 24) * 0.46, 0.56, 1.0)
+        : 1.0;
+    const cornerPenalty = Math.min(
+      approachSlow,
+      absYawDiff > 0.85 ? 0.46 : absYawDiff > 0.38 ? 0.7 : 1.0,
+    );
     const blowoutActive = crime.vehicleTireBlowoutTimer > 0;
-    const grip = blowoutActive ? 1.55 : weather === WeatherCondition.Rain ? 4.2 : 6.2;
+    const grip = blowoutActive ? 1.55 : weather === WeatherCondition.Rain ? 4.4 : 6.4;
     const speedFactor = blowoutActive ? 0.38 : cornerPenalty;
+
+    const corridorForAvoid =
+      guidance && guidance.progressT > 0.08 && guidance.progressT < 0.88
+        ? guidance.corridor
+        : null;
 
     const avoid = computeAvoidanceSteerAndSpeed({
       selfId: `getaway-${crime.id}`,
       pos: crime.vehiclePos,
       yaw: crime.vehicleYaw,
-      speed: crime.vehicleSpeed,
+      speed: Math.abs(crime.vehicleSpeed),
       selfHalfW: 0.92,
       selfHalfL: 2.24,
       baseDesiredYaw,
       baseSpeed: crime.vehicleMaxSpeed * speedFactor,
-      prevSteerBias: 0,
+      prevSteerBias: crime.vehicleAvoidanceSteer ?? 0,
       canOvertake: true,
       allVehicles,
       pedestrians,
       staticBvh,
       dt,
-      recklessness: 0.9,
+      recklessness: 0.82,
       impatience: crime.vehicleImpatience,
+      postReverseTimer: crime.vehiclePostReverseTimer,
+      postReverseDir: crime.vehiclePostReverseDir,
+      laneCorridor: corridorForAvoid,
     });
+    crime.vehicleAvoidanceSteer = avoid.nextSteerBias;
 
-    const revState = {
+    const revState: ImpatienceReverseState = {
       impatience: crime.vehicleImpatience,
       stuckTimer: crime.vehicleStuckTimer,
       reverseTimer: crime.vehicleReverseTimer,
       reverseSteerDir: crime.vehicleReverseSteerDir,
+      stallCount: crime.vehicleStallCount,
+      reverseElapsed: crime.vehicleReverseElapsed,
+      reverseAnchorX: crime.vehicleReverseAnchorX,
+      reverseAnchorZ: crime.vehicleReverseAnchorZ,
+      reverseProgressTimer: crime.vehicleReverseProgressTimer,
+      postReverseTimer: crime.vehiclePostReverseTimer,
+      postReverseDir: crime.vehiclePostReverseDir,
     };
     const revStep = updateImpatienceAndReverse(revState, {
+      pos: crime.vehiclePos,
       baseGoalSpeed: crime.vehicleMaxSpeed * speedFactor,
       actualSpeed: crime.vehicleSpeed,
       avoid,
       patienceRate: 0.55,
-      reverseThresholdSec: 1.3,
+      reverseThresholdSec: 1.25,
       reverseDurationSec: 1.25,
       dt,
     });
@@ -1015,8 +1128,15 @@ export function updateGetawayVehicle(
     crime.vehicleStuckTimer = revState.stuckTimer;
     crime.vehicleReverseTimer = revState.reverseTimer;
     crime.vehicleReverseSteerDir = revState.reverseSteerDir;
+    crime.vehicleStallCount = revState.stallCount ?? 0;
+    crime.vehicleReverseElapsed = revState.reverseElapsed;
+    crime.vehicleReverseAnchorX = revState.reverseAnchorX;
+    crime.vehicleReverseAnchorZ = revState.reverseAnchorZ;
+    crime.vehicleReverseProgressTimer = revState.reverseProgressTimer;
+    crime.vehiclePostReverseTimer = revState.postReverseTimer;
+    crime.vehiclePostReverseDir = revState.postReverseDir;
 
-    if (revStep.justFinishedReverse) {
+    if (revStep.justFinishedReverse && dist < 18) {
       crime.vehicleTurnApex = null;
       const pool = nextNode.neighbors.filter((n) => n !== crime.vehicleNodeId);
       if (pool.length > 0) {
@@ -1047,7 +1167,8 @@ export function updateGetawayVehicle(
         maxBrake: 12.0,
         maxSteerRate: blowoutActive ? 1.35 : 2.75,
         lateralGrip: grip,
-        mass: 1.15,
+        mass: 1.2,
+        wheelbase: 2.76,
         reverseTurnDir: revStep.isReversing ? crime.vehicleReverseSteerDir : 0,
       },
       dt,
@@ -1069,7 +1190,12 @@ export function updateGetawayVehicle(
     crime.vehiclePinnedTimer = Math.max(0, crime.vehiclePinnedTimer - dt);
   }
 
-  crime.vehiclePos.y = getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface);
+  crime.vehiclePos.y = THREE.MathUtils.damp(
+    crime.vehiclePos.y,
+    getSurfaceHeight(crime.vehiclePos.x, crime.vehiclePos.z, surface, crime.vehiclePos.y),
+    14,
+    dt,
+  );
   crime.pos.copy(crime.vehiclePos);
   if (primary) {
     primary.pos.copy(crime.vehiclePos);
@@ -1080,9 +1206,9 @@ export function updateGetawayVehicle(
     crime.vehicleRig.root.rotation.y = crime.vehicleYaw;
     applyVehicleWheelVisuals(
       crime.vehicleRig.wheels,
-      undefined,
+      crime.vehicleRig.frontWheels,
       crime.vehicleSpeed,
-      0,
+      crime.vehicleDyn.steerAngle,
       0.33,
       dt,
     );

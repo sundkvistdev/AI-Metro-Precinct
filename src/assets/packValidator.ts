@@ -322,7 +322,8 @@ export function validateAssetPackLive(assets: LoadedJsonAssets | null): Validati
 
   // 3. Validate Models
   for (const [modelId, model] of Object.entries(assets.models ?? {})) {
-    if (!model.parts || model.parts.length === 0) {
+    const hasBinary = Boolean(model.compiledBinary && model.compiledBinary.rootNodes.length > 0);
+    if ((!model.parts || model.parts.length === 0) && !hasBinary) {
       issues.push({
         id: `model:${modelId}:empty`,
         severity: 'warning',
@@ -333,7 +334,7 @@ export function validateAssetPackLive(assets: LoadedJsonAssets | null): Validati
         jumpTab: 'model',
         jumpTarget: modelId,
       });
-    } else {
+    } else if (model.parts && model.parts.length > 0) {
       const partIds = collectPartIds(model.parts);
       collectPartIssues(modelId, model.parts, partIds, model.materials ?? {}, assets.materials ?? {}, issues);
     }
@@ -399,7 +400,7 @@ export function validateAssetPackLive(assets: LoadedJsonAssets | null): Validati
         jumpTarget: audioId,
       });
     }
-    if (aud.kind === 'audio_clip' && (!aud.clip?.mediaId || !assets.media[aud.clip.mediaId])) {
+    if (aud.kind === 'audio_clip' && !aud.compiledUrl && (!aud.clip?.mediaId || !assets.media[aud.clip.mediaId])) {
       issues.push({
         id: `audio:${audioId}:clip`,
         severity: 'error',

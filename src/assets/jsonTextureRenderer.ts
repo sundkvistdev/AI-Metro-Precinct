@@ -500,9 +500,14 @@ export function renderJsonTexture(
   tex.colorSpace =
     asset.colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.anisotropy = Math.min(asset.anisotropy ?? 8, maxDeviceAnisotropy);
-  if (asset.repeat && (asset.repeat[0] !== 1 || asset.repeat[1] !== 1)) {
+  const shouldRepeat =
+    Boolean(asset.repeat && (asset.repeat[0] !== 1 || asset.repeat[1] !== 1)) ||
+    /^(asphalt_|facade_|storefront_|sidewalk_|roughness_)/.test(asset.id);
+  if (shouldRepeat) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
+  }
+  if (asset.repeat) {
     tex.repeat.set(asset.repeat[0], asset.repeat[1]);
   }
   tex.needsUpdate = true;

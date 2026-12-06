@@ -35,6 +35,9 @@ import {
 import { PackValidationIssue, validateAssetPackLive } from '../assets/packValidator';
 import { simEventLog } from '../assets/simEventLog';
 import {
+  hydrateCompiledAudioSource,
+  hydrateCompiledModelSource,
+  hydrateCompiledTextureSource,
   importMediaAudioFile,
   importMediaImageFile,
   parseSingleAudioJson,
@@ -51,7 +54,13 @@ import { TextureRegistry } from '../assets/textureRegistry';
 import { SimCameraController } from './cameraController';
 import { eventBindingStore } from './eventBindings';
 import { keybindStore } from './keybinds';
-import { getSurfaceHeight, sampleEdgeBezier } from './roadGraph';
+import {
+  autoSmoothMapRoadNetwork,
+  getSurfaceHeight,
+  sampleEdgeBezier,
+  sampleEdgeElevation,
+  smoothWeldRoadJunctions,
+} from './roadGraph';
 import { SceneWorldHierarchy } from './sceneHierarchy';
 import { getPrecinctDoorPos } from './townBuilder';
 import {
@@ -99,6 +108,7 @@ export interface DevEditorState {
   nodeList: Array<{
     id: number;
     x: number;
+    y: number;
     z: number;
     label?: string;
     nodeType?: MapRoadNodeDef['nodeType'];
@@ -112,6 +122,12 @@ export interface DevEditorState {
     to: number;
     ctrlX?: number;
     ctrlZ?: number;
+    roadWidth?: number;
+    lanesForward?: number;
+    lanesBackward?: number;
+    oneWay?: boolean;
+    isBridge?: boolean;
+    bridgeStyle?: MapRoadEdgeDef['bridgeStyle'];
   }>;
   selectedEdgeIndex: number | null;
   selectedEdge: MapRoadEdgeDef | null;
@@ -758,6 +774,7 @@ export class DevEditorController {
         ? map.roadNetwork.nodes.map((n) => ({
             id: n.id,
             x: round2(n.x),
+            y: round2(n.y ?? map.surfaceHeights.road),
             z: round2(n.z),
             label: n.label,
             nodeType: n.nodeType ?? 'junction',
@@ -773,6 +790,12 @@ export class DevEditorController {
             to: e.to,
             ctrlX: e.ctrlX !== undefined ? round2(e.ctrlX) : undefined,
             ctrlZ: e.ctrlZ !== undefined ? round2(e.ctrlZ) : undefined,
+            roadWidth: e.roadWidth,
+            lanesForward: e.lanesForward,
+            lanesBackward: e.lanesBackward,
+            oneWay: e.oneWay,
+            isBridge: e.isBridge,
+            bridgeStyle: e.bridgeStyle,
           }))
         : [],
       selectedEdgeIndex: selectedEdge ? this.selectedEdgeIndex : null,
@@ -858,6 +881,55 @@ export class DevEditorController {
     this.callbacks.onStateChange(this.getState());
   }
 
+  private ensureSelectedModelHydrated(): void {
+    const id = this.selectedModelId;
+    if (!this.assets || !id) return;
+    const m = this.assets.models[id];
+    if (m && m.parts.length === 0) {
+      void hydrateCompiledModelSource(id, this.assets).then((updated) => {
+        if (updated && this.selectedModelId === id) {
+          const parts = flattenParts(this.assets?.models[id]?.parts ?? []);
+          this.selectedPartId = parts[0]?.id ?? null;
+          this.refreshModelPreview();
+          this.attachGizmo();
+          this.emitState();
+        }
+      });
+    }
+  }
+
+  private ensureSelectedTextureHydrated(): void {
+    const id = this.selectedTextureId;
+    if (!this.assets || !id) return;
+    const t = this.assets.textures[id];
+    if (t && t.layers.length === 0) {
+      void hydrateCompiledTextureSource(id, this.assets).then((updated) => {
+        if (updated && this.selectedTextureId === id) {
+          this.emitState();
+        }
+      });
+    }
+  }
+
+  private ensureSelectedAudioHydrated(): void {
+    const id = this.selectedAudioId;
+    if (!this.assets || !id) return;
+    const a = this.assets.audio[id];
+    if (a && !a.siren && !a.chirp && !a.noiseBurst && !a.clip) {
+      void hydrateCompiledAudioSource(id, this.assets).then((updated) => {
+        if (updated && this.selectedAudioId === id) {
+          this.emitState();
+        }
+      });
+    }
+  }
+
+  private markModelEdited(model: ProceduralModelAsset): void {
+    delete model.compiledBinary;
+    delete model.compiledUrl;
+    this.dirtyModel = true;
+  }
+
   public setActive(active: boolean): void {
     if (this.active === active) return;
     this.active = active;
@@ -865,8 +937,15 @@ export class DevEditorController {
     if (!active) {
       this.cameraController.setGizmoDragging(false);
       this.audio?.stopAudioPreview();
-    } else if (this.devMode === 'asset' && this.assetTab === 'model') {
-      this.focusModelStage();
+    } else if (this.devMode === 'asset') {
+      if (this.assetTab === 'model') {
+        this.focusModelStage();
+        this.ensureSelectedModelHydrated();
+      } else if (this.assetTab === 'texture') {
+        this.ensureSelectedTextureHydrated();
+      } else if (this.assetTab === 'audio') {
+        this.ensureSelectedAudioHydrated();
+      }
     }
     this.refreshVisuals();
     this.emitState();
@@ -898,7 +977,13 @@ export class DevEditorController {
     this.assetTab = tab;
     if (tab === 'model') {
       this.focusModelStage();
-    } else if (prevTab === 'model' || tab === 'map') {
+      this.ensureSelectedModelHydrated();
+    } else if (tab === 'texture') {
+      this.ensureSelectedTextureHydrated();
+    } else if (tab === 'audio') {
+      this.ensureSelectedAudioHydrated();
+    }
+    if (tab !== 'model' && (prevTab === 'model' || tab === 'map')) {
       this.cameraController.resetView();
     }
     this.refreshVisuals();
@@ -1349,6 +1434,7 @@ export class DevEditorController {
     const node: MapRoadNodeDef = {
       id: newId,
       x: round2(THREE.MathUtils.clamp(target.x, -map.bounds.halfSize, map.bounds.halfSize)),
+      y: round2(map.surfaceHeights.road),
       z: round2(THREE.MathUtils.clamp(target.z, -map.bounds.halfSize, map.bounds.halfSize)),
       label: `Node ${newId}`,
       nodeType: 'junction',
@@ -1393,8 +1479,11 @@ export class DevEditorController {
     if (!map || this.selectedNodeId === null) return;
     const node = map.roadNetwork.nodes.find((n) => n.id === this.selectedNodeId);
     if (!node) return;
-    if (patch.x !== undefined) node.x = round2(patch.x);
-    if (patch.z !== undefined) node.z = round2(patch.z);
+    if (patch.x !== undefined && Number.isFinite(patch.x)) node.x = round2(patch.x);
+    if (patch.y !== undefined && Number.isFinite(patch.y)) {
+      node.y = round2(Math.max(map.surfaceHeights.terrain, patch.y));
+    }
+    if (patch.z !== undefined && Number.isFinite(patch.z)) node.z = round2(patch.z);
     if (patch.label !== undefined) node.label = patch.label;
     if (patch.nodeType !== undefined) {
       node.nodeType = patch.nodeType;
@@ -1409,6 +1498,65 @@ export class DevEditorController {
     this.dirtyMap = true;
     this.callbacks.onRebuildMap();
     this.refreshVisuals();
+    this.emitState();
+  }
+
+  public updateSelectedEdgeProps(index: number, patch: Partial<MapRoadEdgeDef>): void {
+    const map = this.assets?.map;
+    if (!map || index < 0 || index >= map.roadNetwork.edges.length) return;
+    const edge = map.roadNetwork.edges[index];
+    if (patch.roadWidth !== undefined && Number.isFinite(patch.roadWidth)) {
+      edge.roadWidth = round2(THREE.MathUtils.clamp(patch.roadWidth, 6, 36));
+    }
+    if (patch.lanesForward !== undefined && Number.isFinite(patch.lanesForward)) {
+      edge.lanesForward = Math.max(1, Math.min(4, Math.round(patch.lanesForward)));
+    }
+    if (patch.lanesBackward !== undefined && Number.isFinite(patch.lanesBackward)) {
+      edge.lanesBackward = Math.max(0, Math.min(4, Math.round(patch.lanesBackward)));
+    }
+    if (patch.oneWay !== undefined) {
+      edge.oneWay = patch.oneWay;
+      if (edge.oneWay) {
+        edge.lanesBackward = 0;
+      } else if ((edge.lanesBackward ?? 0) === 0) {
+        edge.lanesBackward = edge.lanesForward ?? 1;
+      }
+    }
+    if (patch.isBridge !== undefined) {
+      edge.isBridge = patch.isBridge;
+    }
+    if (patch.bridgeStyle !== undefined) {
+      edge.bridgeStyle = patch.bridgeStyle;
+    }
+
+    this.selectedEdgeIndex = index;
+    this.dirtyMap = true;
+    this.callbacks.onRebuildMap();
+    this.refreshVisuals();
+    this.emitState();
+  }
+
+  public autoSmoothRoadCurves(): void {
+    const map = this.assets?.map;
+    if (!map) return;
+    const res = autoSmoothMapRoadNetwork(map);
+    this.dirtyMap = true;
+    this.callbacks.onRebuildMap();
+    this.refreshVisuals();
+    this.lastSavedStatus = `Auto-smoothed ${res.curvedCount} curves, ${res.leveledCount} slope joins`;
+    simEventLog.info('map', this.lastSavedStatus);
+    this.emitState();
+  }
+
+  public smoothWeldJunctions(): void {
+    const map = this.assets?.map;
+    if (!map) return;
+    const res = smoothWeldRoadJunctions(map);
+    this.dirtyMap = true;
+    this.callbacks.onRebuildMap();
+    this.refreshVisuals();
+    this.lastSavedStatus = `Welded ${res.adjustedCount} road segments/junctions`;
+    simEventLog.info('map', this.lastSavedStatus);
     this.emitState();
   }
 
@@ -1587,6 +1735,7 @@ export class DevEditorController {
     this.selectedModelId = modelId;
     const parts = flattenParts(this.assets.models[modelId].parts);
     this.selectedPartId = parts[0]?.id ?? null;
+    this.ensureSelectedModelHydrated();
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1807,7 +1956,7 @@ export class DevEditorController {
     }
 
     this.selectedPartId = id;
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1829,7 +1978,7 @@ export class DevEditorController {
       if (!dest.part.children) dest.part.children = [];
       dest.part.children.push(found.part);
     }
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1844,7 +1993,7 @@ export class DevEditorController {
     if (nextIdx < 0 || nextIdx >= found.parentList.length) return;
     const [item] = found.parentList.splice(found.index, 1);
     found.parentList.splice(nextIdx, 0, item);
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1858,7 +2007,7 @@ export class DevEditorController {
     const cloned = clonePartDef(found.part, Date.now().toString(36).slice(-3), model.parts);
     found.parentList.push(cloned);
     this.selectedPartId = cloned.id;
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1872,7 +2021,7 @@ export class DevEditorController {
     found.parentList.splice(found.index, 1);
     const remaining = flattenParts(model.parts);
     this.selectedPartId = remaining[0]?.id ?? null;
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1958,7 +2107,7 @@ export class DevEditorController {
       else if (patch.customMesh !== undefined) p.customMesh = deepClone(patch.customMesh);
     }
 
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1968,7 +2117,7 @@ export class DevEditorController {
     const model = this.assets?.models[this.selectedModelId];
     if (!model) return;
     model.flags = { ...(model.flags ?? {}), ...patch };
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -1992,7 +2141,7 @@ export class DevEditorController {
       }
     }
     model.materials[cleanKey] = { ...def };
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -2007,7 +2156,7 @@ export class DevEditorController {
         delete p.materialRef;
       }
     }
-    this.dirtyModel = true;
+    this.markModelEdited(model);
     this.refreshModelPreview();
     this.attachGizmo();
     this.emitState();
@@ -2021,9 +2170,10 @@ export class DevEditorController {
   public exportModelJson(): { filename: string; content: string } | null {
     const model = this.assets?.models[this.selectedModelId];
     if (!model) return null;
+    const { compiledBinary: _cb, compiledUrl: _cu, ...cleanModel } = model;
     return {
       filename: `${model.id || 'model'}.json`,
-      content: JSON.stringify(model, null, 2),
+      content: JSON.stringify(cleanModel, null, 2),
     };
   }
 
@@ -2032,6 +2182,7 @@ export class DevEditorController {
   public selectTexture(id: string): void {
     if (!this.assets?.textures[id]) return;
     this.selectedTextureId = id;
+    this.ensureSelectedTextureHydrated();
     this.emitState();
   }
 
@@ -2063,8 +2214,12 @@ export class DevEditorController {
   public updateSelectedTexture(next: ProceduralTextureAsset): void {
     if (!this.assets || !this.textures) return;
     const id = next.id;
-    this.assets.textures[id] = deepClone(next);
-    this.textures.upsertTexture(id, next);
+    const edited = deepClone(next);
+    delete edited.compiledImage;
+    delete edited.compiledUrl;
+    delete edited.compiledFormat;
+    this.assets.textures[id] = edited;
+    this.textures.upsertTexture(id, edited);
     this.dirtyTextures = true;
     if (this.devMode === 'asset' && this.assetTab === 'model') {
       this.refreshModelPreview();
@@ -2174,9 +2329,10 @@ export class DevEditorController {
   public exportTextureJson(): { filename: string; content: string } | null {
     const tex = this.assets?.textures[this.selectedTextureId];
     if (!tex) return null;
+    const { compiledImage: _ci, compiledUrl: _cu, compiledFormat: _cf, ...cleanTex } = tex;
     return {
       filename: `${tex.id || 'texture'}.json`,
-      content: JSON.stringify(tex, null, 2),
+      content: JSON.stringify(cleanTex, null, 2),
     };
   }
 
@@ -2191,6 +2347,7 @@ export class DevEditorController {
   public selectAudio(id: string): void {
     if (!this.assets?.audio[id]) return;
     this.selectedAudioId = id;
+    this.ensureSelectedAudioHydrated();
     this.emitState();
   }
 
@@ -2282,12 +2439,15 @@ export class DevEditorController {
 
   public updateSelectedAudio(next: ProceduralAudioAsset): void {
     if (!this.assets) return;
-    this.assets.audio[next.id] = deepClone(next);
-    this.audio?.upsertAudioAsset(next.id, next);
+    const edited = deepClone(next);
+    delete edited.compiledUrl;
+    delete edited.compiledFormat;
+    this.assets.audio[next.id] = edited;
+    this.audio?.upsertAudioAsset(next.id, edited);
     this.dirtyAudio = true;
     const pState = this.audio?.getPreviewState();
     if (pState?.playing && pState.assetId === next.id) {
-      this.audio?.updateAudioPreview(next, this.audioLoopEnabled);
+      this.audio?.updateAudioPreview(edited, this.audioLoopEnabled);
     }
     this.emitState();
   }
@@ -2381,9 +2541,10 @@ export class DevEditorController {
   public exportAudioJson(): { filename: string; content: string } | null {
     const aud = this.assets?.audio[this.selectedAudioId];
     if (!aud) return null;
+    const { compiledUrl: _cu, compiledFormat: _cf, ...cleanAud } = aud;
     return {
       filename: `${aud.id || 'audio'}.json`,
-      content: JSON.stringify(aud, null, 2),
+      content: JSON.stringify(cleanAud, null, 2),
     };
   }
 
@@ -2903,8 +3064,8 @@ export class DevEditorController {
     const map = this.assets?.map;
     if (!map) return;
 
-    const roadY = map.surfaceHeights.road + 0.35;
-    const hitWidth = Math.max(6, (map.roadNetwork.roadWidth || 12) * 0.72);
+    const baseRoadY = map.surfaceHeights.road;
+    const defaultHitW = Math.max(6, (map.roadNetwork.roadWidth || 12) * 0.72);
     const nodeById = new Map<number, MapRoadNodeDef>();
     for (const n of map.roadNetwork.nodes) {
       nodeById.set(n.id, n);
@@ -2917,36 +3078,48 @@ export class DevEditorController {
       const a = nodeById.get(e.from);
       const b = nodeById.get(e.to);
       if (!a || !b) return;
+      const ay = (a.y ?? baseRoadY) + 0.35;
+      const by = (b.y ?? baseRoadY) + 0.35;
+      const edgeHitW = Math.max(6, (e.roadWidth ?? map.roadNetwork.roadWidth) * 0.72) || defaultHitW;
       const targetArr = idx === this.selectedEdgeIndex ? selectedPts : normalPts;
       const curved = e.ctrlX !== undefined && e.ctrlZ !== undefined;
-      if (!curved) {
-        targetArr.push(a.x, roadY, a.z, b.x, roadY, b.z);
-        this.addEdgeHitSegment(a.x, a.z, b.x, b.z, roadY, hitWidth, idx);
-      } else {
-        const segs = 16;
-        for (let s = 0; s < segs; s++) {
-          const p0 = sampleEdgeBezier(a.x, a.z, b.x, b.z, e.ctrlX!, e.ctrlZ!, s / segs);
-          const p1 = sampleEdgeBezier(a.x, a.z, b.x, b.z, e.ctrlX!, e.ctrlZ!, (s + 1) / segs);
-          targetArr.push(p0.x, roadY, p0.z, p1.x, roadY, p1.z);
-          if (s % 2 === 0) {
-            const pNext = sampleEdgeBezier(
-              a.x,
-              a.z,
-              b.x,
-              b.z,
-              e.ctrlX!,
-              e.ctrlZ!,
-              Math.min(1, (s + 2) / segs),
-            );
-            this.addEdgeHitSegment(p0.x, p0.z, pNext.x, pNext.z, roadY, hitWidth, idx);
-          }
+      const hasSlope = Math.abs(by - ay) > 0.25;
+      const segs = curved || hasSlope ? 16 : 1;
+
+      for (let s = 0; s < segs; s++) {
+        const t0 = s / segs;
+        const t1 = (s + 1) / segs;
+        const p0 = curved
+          ? sampleEdgeBezier(a.x, a.z, b.x, b.z, e.ctrlX!, e.ctrlZ!, t0)
+          : {
+              x: THREE.MathUtils.lerp(a.x, b.x, t0),
+              z: THREE.MathUtils.lerp(a.z, b.z, t0),
+              tx: 0,
+              tz: 0,
+            };
+        const p1 = curved
+          ? sampleEdgeBezier(a.x, a.z, b.x, b.z, e.ctrlX!, e.ctrlZ!, t1)
+          : {
+              x: THREE.MathUtils.lerp(a.x, b.x, t1),
+              z: THREE.MathUtils.lerp(a.z, b.z, t1),
+              tx: 0,
+              tz: 0,
+            };
+        const y0 = sampleEdgeElevation(ay, by, t0).y;
+        const y1 = sampleEdgeElevation(ay, by, t1).y;
+        targetArr.push(p0.x, y0, p0.z, p1.x, y1, p1.z);
+        if (segs === 1 || s % 2 === 0) {
+          this.addEdgeHitSegment(p0.x, p0.z, p1.x, p1.z, (y0 + y1) * 0.5, edgeHitW, idx);
         }
+      }
+
+      if (curved) {
         const isSel = idx === this.selectedEdgeIndex;
         const handle = new THREE.Mesh(
           new THREE.SphereGeometry(isSel ? 1.4 : 1.0, 10, 8),
           new THREE.MeshBasicMaterial({ color: isSel ? 0xfbbf24 : 0xf97316 }),
         );
-        handle.position.set(e.ctrlX!, roadY + 0.28, e.ctrlZ!);
+        handle.position.set(e.ctrlX!, (ay + by) * 0.5 + 0.28, e.ctrlZ!);
         handle.userData.devEdgeIndex = idx;
         this.nodeMarkersGroup.add(handle);
       }
@@ -2969,6 +3142,7 @@ export class DevEditorController {
 
     // Node spheres with type/priority colors + optional crosswalk ring
     for (const n of map.roadNetwork.nodes) {
+      const ny = (n.y ?? baseRoadY) + 0.35;
       const isSelected = n.id === this.selectedNodeId;
       const isLinkSource = n.id === this.linkFromNodeId;
       let color = 0xa78bfa;
@@ -2983,7 +3157,7 @@ export class DevEditorController {
         new THREE.SphereGeometry(isSelected || isLinkSource ? 1.4 : 1.0, 12, 10),
         new THREE.MeshBasicMaterial({ color }),
       );
-      mesh.position.set(n.x, roadY, n.z);
+      mesh.position.set(n.x, ny, n.z);
       mesh.userData.devNodeId = n.id;
       this.nodeMarkersGroup.add(mesh);
 
@@ -2993,7 +3167,7 @@ export class DevEditorController {
           new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }),
         );
         ring.rotation.x = -Math.PI / 2;
-        ring.position.set(n.x, roadY + 0.05, n.z);
+        ring.position.set(n.x, ny + 0.05, n.z);
         this.edgeLinesGroup.add(ring);
       }
     }
@@ -3157,7 +3331,7 @@ export class DevEditorController {
       if (this.selectedNodeId !== null) {
         const node = map.roadNetwork.nodes.find((n) => n.id === this.selectedNodeId);
         if (!node) return;
-        this.mapProxy.position.set(node.x, map.surfaceHeights.road + 0.4, node.z);
+        this.mapProxy.position.set(node.x, (node.y ?? map.surfaceHeights.road) + 0.4, node.z);
         this.mapProxy.rotation.set(0, 0, 0);
         this.mapProxy.scale.set(1, 1, 1);
         this.transform.setMode('translate');
@@ -3166,7 +3340,10 @@ export class DevEditorController {
       } else if (this.selectedEdgeIndex !== null) {
         const edge = map.roadNetwork.edges[this.selectedEdgeIndex];
         if (!edge || edge.ctrlX === undefined || edge.ctrlZ === undefined) return;
-        this.mapProxy.position.set(edge.ctrlX, map.surfaceHeights.road + 0.6, edge.ctrlZ);
+        const a = map.roadNetwork.nodes.find((n) => n.id === edge.from);
+        const b = map.roadNetwork.nodes.find((n) => n.id === edge.to);
+        const edgeY = ((a?.y ?? map.surfaceHeights.road) + (b?.y ?? map.surfaceHeights.road)) * 0.5;
+        this.mapProxy.position.set(edge.ctrlX, edgeY + 0.6, edge.ctrlZ);
         this.mapProxy.rotation.set(0, 0, 0);
         this.mapProxy.scale.set(1, 1, 1);
         this.transform.setMode('translate');
@@ -3333,6 +3510,7 @@ export class DevEditorController {
         const node = map.roadNetwork.nodes.find((n) => n.id === this.selectedNodeId);
         if (!node) return;
         node.x = round2(this.mapProxy.position.x);
+        node.y = round2(Math.max(map.surfaceHeights.terrain, this.mapProxy.position.y - 0.4));
         node.z = round2(this.mapProxy.position.z);
         this.dirtyMap = true;
         this.refreshMapOverlay();
@@ -3463,7 +3641,7 @@ export class DevEditorController {
       this.attachedPartObject.updateMatrix();
       this.attachedPartObject.updateMatrixWorld(true);
       this.partHighlightBox?.update();
-      this.dirtyModel = true;
+      this.markModelEdited(model);
     }
   };
 

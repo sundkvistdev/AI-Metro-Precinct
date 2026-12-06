@@ -189,7 +189,7 @@ export default function App() {
 
   const loadDefaultPack = useCallback(async () => {
     setLoadingAssets(true);
-    const result = await loadJsonAssetBundle('/jdataassets/manifest.json');
+    const result = await loadJsonAssetBundle('/packages/metro_precinct_core/pack.json');
     setLoadingAssets(false);
     applyNewAssetResult(result);
     if (!result.fatalError && result.issues.length === 0) {

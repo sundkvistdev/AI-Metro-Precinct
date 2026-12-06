@@ -1,0 +1,25 @@
+{
+	"format": "jdata-texture-v2",
+	"id": "facade_glass_tower",
+	"seed": 721101,
+	"width": 512,
+	"height": 512,
+	"colorSpace": "srgb",
+	"targetFormat": "webp",
+	"anisotropy": 8,
+	"layers": [
+		{ "op": "fill", "color": "#1a2b3c" },
+		{
+			"op": "facade_windows",
+			"seedOffset": 17,
+			"cols": 10,
+			"rows": 14,
+			"trimColor": "#64748b",
+			"frameColor": "#0f172a",
+			"litChance": 0.36,
+			"litColor": "#bae6fd",
+			"coolColors": ["#2b4c6b", "#1e3a5f"]
+		},
+		{ "op": "grid_lines", "stepX": 51, "stepY": 37, "lineWidth": 3, "color": "rgba(148, 163, 184, 0.38)" }
+	]
+}

@@ -48,9 +48,12 @@ export interface VehicleDynState {
   omega: number;
   bodyPitch: number;
   bodyRoll: number;
+  bodyHeave: number;
   pitchVel: number;
   rollVel: number;
+  heaveVel: number;
   steerAngle: number;
+  filteredDesiredYaw: number | null;
 }
 
 export function createVehicleDynState(): VehicleDynState {
@@ -60,9 +63,12 @@ export function createVehicleDynState(): VehicleDynState {
     omega: 0,
     bodyPitch: 0,
     bodyRoll: 0,
+    bodyHeave: 0,
     pitchVel: 0,
     rollVel: 0,
+    heaveVel: 0,
     steerAngle: 0,
+    filteredDesiredYaw: null,
   };
 }
 
@@ -74,6 +80,8 @@ export interface VehicleDriveCommand {
   maxSteerRate: number;
   lateralGrip: number;
   mass: number;
+  wheelbase?: number;
+  rearAxleDist?: number;
   reverseTurnDir?: 1 | -1 | 0;
 }
 
@@ -85,95 +93,187 @@ export function stepVehicleDynamics(
   cmd: VehicleDriveCommand,
   dt: number,
 ): number {
+  const safeDt = Math.max(0.0001, Math.min(0.05, dt));
+  const wheelbase = cmd.wheelbase ?? 2.86;
+  const rearAxleDist = cmd.rearAxleDist ?? wheelbase * 0.48;
+  const mass = Math.max(0.75, cmd.mass || 1.25);
+  const massScale = THREE.MathUtils.clamp(mass / 1.35, 0.72, 2.25);
+
   const fx = Math.sin(yawRef.yaw);
   const fz = Math.cos(yawRef.yaw);
   const rx = Math.cos(yawRef.yaw);
   const rz = -Math.sin(yawRef.yaw);
 
   let vForward = dyn.vx * fx + dyn.vz * fz;
-  let vLateral = dyn.vx * rx + dyn.vz * rz;
+  const vCenterLatPre = dyn.vx * rx + dyn.vz * rz;
+  // Convert center lateral velocity into rear-axle lateral slip velocity so turning pivots from front steer around rear axle
+  let vRearLat = vCenterLatPre - rearAxleDist * dyn.omega;
 
   const isReverseCmd = cmd.targetSpeed < -0.05;
   const speedErr = cmd.targetSpeed - vForward;
+  const effMaxAccel = cmd.maxAccel / Math.pow(massScale, 0.34);
+  const effMaxBrake = cmd.maxBrake / Math.pow(massScale, 0.22);
+
   let longAccel = 0;
   if (isReverseCmd) {
     if (speedErr < -0.1) {
-      longAccel = Math.max(-Math.max(4.8, cmd.maxAccel * 0.72), speedErr * 2.4);
+      longAccel = Math.max(-Math.max(4.4, effMaxAccel * 0.68), speedErr * 2.2);
     } else if (speedErr > 0.1) {
-      longAccel = Math.min(cmd.maxBrake, speedErr * 2.5);
+      longAccel = Math.min(effMaxBrake, speedErr * 2.4);
     }
   } else {
-    if (speedErr > 0.15) {
-      longAccel = Math.min(cmd.maxAccel, speedErr * 2.1);
-    } else if (speedErr < -0.15) {
-      longAccel = Math.max(-cmd.maxBrake, speedErr * 2.8);
+    if (speedErr > 0.12) {
+      longAccel = Math.min(effMaxAccel, speedErr * (2.0 / Math.pow(massScale, 0.15)));
+    } else if (speedErr < -0.12) {
+      longAccel = Math.max(-effMaxBrake, speedErr * 2.65);
     }
   }
 
-  const drag = vForward * 0.18;
-  vForward += (longAccel - drag) * dt;
-    if (Math.abs(cmd.targetSpeed) <= 0.05 && Math.abs(vForward) < 0.25) {
-      vForward = 0;
-    }
-
-    const yawDiff = normalizeAngle(cmd.desiredYaw - yawRef.yaw);
-    let targetOmega = 0;
-    let targetSteerAngle = 0;
-
-    if (isReverseCmd || vForward < -0.25) {
-      const revAuthority = THREE.MathUtils.clamp(Math.abs(vForward) / 1.4, 0.35, 1.0);
-      const turnDir =
-        cmd.reverseTurnDir === -1 || cmd.reverseTurnDir === 1
-          ? cmd.reverseTurnDir
-          : yawDiff >= 0
-          ? -1
-          : 1;
-      targetOmega = turnDir * Math.min(1.65, cmd.maxSteerRate * 0.75) * revAuthority;
-      targetSteerAngle = -turnDir * 0.42;
-    } else {
-      const speedAuthority = THREE.MathUtils.clamp(Math.abs(vForward) / 2.2, 0.22, 1.0);
-      const highSpeedLimit = 1.0 / (1.0 + Math.abs(vForward) * 0.068);
-      targetOmega =
-        THREE.MathUtils.clamp(yawDiff * 1.95, -cmd.maxSteerRate, cmd.maxSteerRate) *
-        speedAuthority *
-        highSpeedLimit;
-      targetSteerAngle = THREE.MathUtils.clamp(yawDiff * 0.48, -0.4, 0.4);
-    }
-
-    dyn.omega = THREE.MathUtils.damp(dyn.omega, targetOmega, 7.6, dt);
-    yawRef.yaw = normalizeAngle(yawRef.yaw + dyn.omega * dt);
-
-    vLateral *= Math.exp(-cmd.lateralGrip * dt);
-
-    const nfx = Math.sin(yawRef.yaw);
-    const nfz = Math.cos(yawRef.yaw);
-    const nrx = Math.cos(yawRef.yaw);
-    const nrz = -Math.sin(yawRef.yaw);
-
-    dyn.vx = nfx * vForward + nrx * vLateral;
-    dyn.vz = nfz * vForward + nrz * vLateral;
-    yawRef.speed = Math.hypot(dyn.vx, dyn.vz);
-
-    pos.x += dyn.vx * dt;
-    pos.z += dyn.vz * dt;
-
-    dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, 7.5, dt);
-
-    const targetPitch = THREE.MathUtils.clamp(-longAccel * 0.0052, -0.055, 0.06);
-    const centripetal = vForward * dyn.omega;
-    const targetRoll = THREE.MathUtils.clamp(-centripetal * 0.0042, -0.085, 0.085);
-
-    dyn.pitchVel += ((targetPitch - dyn.bodyPitch) * 48 - dyn.pitchVel * 7.5) * dt;
-    dyn.bodyPitch += dyn.pitchVel * dt;
-
-    dyn.rollVel += ((targetRoll - dyn.bodyRoll) * 42 - dyn.rollVel * 7.0) * dt;
-    dyn.bodyRoll += dyn.rollVel * dt;
-
-    bodyGroup.rotation.x = dyn.bodyPitch;
-    bodyGroup.rotation.z = dyn.bodyRoll;
-
-    return vForward;
+  const aeroRollDrag = vForward * (0.16 + 0.035 * massScale);
+  vForward += (longAccel - aeroRollDrag) * safeDt;
+  if (Math.abs(cmd.targetSpeed) <= 0.05 && Math.abs(vForward) < 0.22) {
+    vForward = 0;
   }
+
+  // Smooth rapid AI heading steps so front wheels & steering rack do not snap-jitter
+  if (dyn.filteredDesiredYaw === null || Math.abs(vForward) < 0.25) {
+    dyn.filteredDesiredYaw = cmd.desiredYaw;
+  } else {
+    const yawStepErr = normalizeAngle(cmd.desiredYaw - dyn.filteredDesiredYaw);
+    const yawFilterRate = 10.5 / Math.pow(massScale, 0.25);
+    const alpha = 1 - Math.exp(-yawFilterRate * safeDt);
+    dyn.filteredDesiredYaw = normalizeAngle(dyn.filteredDesiredYaw + yawStepErr * alpha);
+  }
+
+  const yawDiff = normalizeAngle(dyn.filteredDesiredYaw - yawRef.yaw);
+  const absSpeed = Math.abs(vForward);
+  const speedRatio = THREE.MathUtils.clamp(absSpeed / 24, 0, 1);
+
+  let targetSteerAngle = 0;
+  let targetOmega = 0;
+
+  if (isReverseCmd || vForward < -0.25) {
+    const turnDir =
+      cmd.reverseTurnDir === -1 || cmd.reverseTurnDir === 1
+        ? cmd.reverseTurnDir
+        : yawDiff >= 0
+        ? 1
+        : -1;
+    // In reverse (v < 0), positive yaw change (+omega) requires negative front steer angle
+    targetSteerAngle = -turnDir * 0.44;
+    const steerRackRate = 5.4 / Math.sqrt(massScale);
+    dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, steerRackRate, safeDt);
+    const revSpeedEff =
+      vForward < -0.18
+        ? Math.min(-Math.max(1.2, Math.abs(vForward)), -absSpeed)
+        : isReverseCmd
+        ? -1.2
+        : vForward;
+    const revMaxRate = Math.min(1.5, cmd.maxSteerRate * 0.68);
+    targetOmega = THREE.MathUtils.clamp(
+      (revSpeedEff * Math.tan(dyn.steerAngle)) / wheelbase,
+      -revMaxRate,
+      revMaxRate,
+    );
+  } else {
+    const maxLatAccel =
+      THREE.MathUtils.lerp(6.8, 12.2, THREE.MathUtils.clamp(cmd.lateralGrip / 6.5, 0, 1)) /
+      Math.pow(massScale, 0.18);
+    // Max physically stable Ackermann steer angle at current speed
+    const maxAckermannRatio = THREE.MathUtils.clamp(
+      (maxLatAccel * wheelbase) / Math.max(4.5, absSpeed * absSpeed),
+      0.17,
+      0.62,
+    );
+    const maxSteerAtSpeed = Math.min(
+      THREE.MathUtils.lerp(0.56, 0.24, speedRatio),
+      Math.atan(maxAckermannRatio),
+    );
+    const steerGain = THREE.MathUtils.lerp(0.92, 0.58, speedRatio);
+    targetSteerAngle = THREE.MathUtils.clamp(
+      yawDiff * steerGain,
+      -maxSteerAtSpeed,
+      maxSteerAtSpeed,
+    );
+
+    const steerRackRate = 5.8 / Math.sqrt(massScale);
+    dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, steerRackRate, safeDt);
+
+    if (absSpeed > 0.14 || Math.abs(cmd.targetSpeed) > 0.25) {
+      const steerSpeed = Math.max(
+        absSpeed,
+        Math.abs(cmd.targetSpeed) > 0.25 ? Math.min(1.65, absSpeed * 1.45 + 0.35) : 0,
+      );
+      const rawOmega = (steerSpeed * Math.tan(dyn.steerAngle)) / wheelbase;
+      const physicsYawCap = maxLatAccel / Math.max(4.2, absSpeed);
+      const effSteerCap = Math.min(cmd.maxSteerRate, physicsYawCap);
+      targetOmega = THREE.MathUtils.clamp(rawOmega, -effSteerCap, effSteerCap);
+    }
+  }
+
+  const yawInertiaRate = 8.4 / Math.pow(massScale, 0.42);
+  dyn.omega = THREE.MathUtils.damp(dyn.omega, targetOmega, yawInertiaRate, safeDt);
+  yawRef.yaw = normalizeAngle(yawRef.yaw + dyn.omega * safeDt);
+
+  const rearGrip = (cmd.lateralGrip + 1.2) / Math.pow(massScale, 0.16);
+  vRearLat *= Math.exp(-rearGrip * safeDt);
+
+  // If virtually stationary with no drive demand, settle angular drift to rest
+  if (absSpeed < 0.06 && Math.abs(cmd.targetSpeed) < 0.08 && Math.abs(vRearLat) < 0.06) {
+    dyn.omega = 0;
+    vRearLat = 0;
+  }
+
+  // Reconstruct center lateral velocity from rear axle + front-steered lever arm
+  const vCenterLat = vRearLat + rearAxleDist * dyn.omega;
+
+  const nfx = Math.sin(yawRef.yaw);
+  const nfz = Math.cos(yawRef.yaw);
+  const nrx = Math.cos(yawRef.yaw);
+  const nrz = -Math.sin(yawRef.yaw);
+
+  dyn.vx = nfx * vForward + nrx * vCenterLat;
+  dyn.vz = nfz * vForward + nrz * vCenterLat;
+  yawRef.speed = Math.hypot(dyn.vx, dyn.vz);
+
+  pos.x += dyn.vx * safeDt;
+  pos.z += dyn.vz * safeDt;
+
+  // Weighty suspension dive, squat, outward body roll, and vertical heave compression
+  const pitchGain = 0.0078 * Math.pow(massScale, 0.35);
+  const targetPitch = THREE.MathUtils.clamp(-longAccel * pitchGain, -0.072, 0.082);
+  const centripetal = vForward * dyn.omega;
+  const rollGain = 0.0068 * Math.pow(massScale, 0.45);
+  // +centripetal (> 0 on left turn) tilts +rotation.z so body leans outward to the right
+  const targetRoll = THREE.MathUtils.clamp(centripetal * rollGain, -0.095, 0.095);
+  const targetHeave = THREE.MathUtils.clamp(
+    -Math.abs(longAccel) * 0.0014 - Math.abs(centripetal) * 0.0011,
+    -0.026,
+    0.024,
+  );
+
+  const pitchSpring = 42 / Math.pow(massScale, 0.25);
+  const rollSpring = 36 / Math.pow(massScale, 0.28);
+  const heaveSpring = 56 / Math.pow(massScale, 0.25);
+
+  dyn.pitchVel += ((targetPitch - dyn.bodyPitch) * pitchSpring - dyn.pitchVel * 6.8) * safeDt;
+  dyn.bodyPitch += dyn.pitchVel * safeDt;
+
+  dyn.rollVel += ((targetRoll - dyn.bodyRoll) * rollSpring - dyn.rollVel * 6.2) * safeDt;
+  dyn.bodyRoll += dyn.rollVel * safeDt;
+
+  dyn.heaveVel += ((targetHeave - dyn.bodyHeave) * heaveSpring - dyn.heaveVel * 8.2) * safeDt;
+  dyn.bodyHeave = THREE.MathUtils.clamp(dyn.bodyHeave + dyn.heaveVel * safeDt, -0.048, 0.048);
+
+  if (bodyGroup.userData.baseBodyY === undefined) {
+    bodyGroup.userData.baseBodyY = bodyGroup.position.y;
+  }
+  bodyGroup.position.y = (bodyGroup.userData.baseBodyY as number) + dyn.bodyHeave;
+  bodyGroup.rotation.x = dyn.bodyPitch;
+  bodyGroup.rotation.z = dyn.bodyRoll;
+
+  return vForward;
+}
 
 export interface DetachedPartDebris {
   object: THREE.Object3D;
@@ -296,12 +396,20 @@ export class VehicleCrashPhysicsSystem {
         const vn = v.dyn.vx * res.normalX + v.dyn.vz * res.normalZ;
         if (vn < 0) {
           const strikeSpeed = -vn;
-          v.dyn.vx -= (1.28 + 0.12 * crashIntensity) * vn * res.normalX;
-          v.dyn.vz -= (1.28 + 0.12 * crashIntensity) * vn * res.normalZ;
-          v.dyn.vx *= 0.65;
-          v.dyn.vz *= 0.65;
-          v.dyn.pitchVel += strikeSpeed * 0.095 * crashIntensity;
-          v.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.07 * crashIntensity;
+          if (strikeSpeed <= 2.4) {
+            v.dyn.vx -= 1.05 * vn * res.normalX;
+            v.dyn.vz -= 1.05 * vn * res.normalZ;
+            v.dyn.vx *= 0.94;
+            v.dyn.vz *= 0.94;
+          } else {
+            v.dyn.vx -= (1.28 + 0.12 * crashIntensity) * vn * res.normalX;
+            v.dyn.vz -= (1.28 + 0.12 * crashIntensity) * vn * res.normalZ;
+            v.dyn.vx *= 0.68;
+            v.dyn.vz *= 0.68;
+          }
+          v.dyn.pitchVel += strikeSpeed * 0.11 * crashIntensity;
+          v.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.085 * crashIntensity;
+          v.dyn.heaveVel -= Math.min(0.45, strikeSpeed * 0.032) * crashIntensity;
 
           if (strikeSpeed > 3.2) {
             vfx.spawnCollisionEffects(
@@ -329,7 +437,8 @@ export class VehicleCrashPhysicsSystem {
             }
           }
         }
-        v.applyState(v.yaw, Math.hypot(v.dyn.vx, v.dyn.vz));
+        const signedSpeed = v.dyn.vx * Math.sin(v.yaw) + v.dyn.vz * Math.cos(v.yaw);
+        v.applyState(v.yaw, signedSpeed);
       }
     }
 
@@ -442,13 +551,17 @@ export class VehicleCrashPhysicsSystem {
         6.8,
       );
 
-      a.dyn.pitchVel += (this.rng() - 0.5) * strikeSpeed * 0.075 * crashIntensity;
-      b.dyn.pitchVel += (this.rng() - 0.5) * strikeSpeed * 0.075 * crashIntensity;
-      a.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.095 * crashIntensity;
-      b.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.095 * crashIntensity;
+      a.dyn.pitchVel += (this.rng() - 0.5) * strikeSpeed * 0.085 * crashIntensity;
+      b.dyn.pitchVel += (this.rng() - 0.5) * strikeSpeed * 0.085 * crashIntensity;
+      a.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.11 * crashIntensity;
+      b.dyn.rollVel += (this.rng() - 0.5) * strikeSpeed * 0.11 * crashIntensity;
+      a.dyn.heaveVel -= Math.min(0.4, strikeSpeed * 0.025) * crashIntensity;
+      b.dyn.heaveVel -= Math.min(0.4, strikeSpeed * 0.025) * crashIntensity;
 
-      a.applyState(a.yaw, Math.hypot(a.dyn.vx, a.dyn.vz));
-      b.applyState(b.yaw, Math.hypot(b.dyn.vx, b.dyn.vz));
+      const signedSpeedA = a.dyn.vx * Math.sin(a.yaw) + a.dyn.vz * Math.cos(a.yaw);
+      const signedSpeedB = b.dyn.vx * Math.sin(b.yaw) + b.dyn.vz * Math.cos(b.yaw);
+      a.applyState(a.yaw, signedSpeedA);
+      b.applyState(b.yaw, signedSpeedB);
 
       vfx.spawnCollisionEffects(
         sat.contactX,
@@ -533,7 +646,8 @@ export class VehicleCrashPhysicsSystem {
             v.dyn.vz *= 0.93;
             v.dyn.pitchVel += (this.rng() > 0.5 ? 1 : -1) * Math.min(1.8, spd * 0.12);
             v.dyn.rollVel += (lx >= 0 ? -1 : 1) * Math.min(2.0, spd * 0.13);
-            v.applyState(v.yaw, Math.hypot(v.dyn.vx, v.dyn.vz));
+            const signedSpeed = v.dyn.vx * Math.sin(v.yaw) + v.dyn.vz * Math.cos(v.yaw);
+            v.applyState(v.yaw, signedSpeed);
 
             if (spd > 5.0) {
               vfx.spawnImpactSparks(

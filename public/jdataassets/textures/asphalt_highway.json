@@ -1,0 +1,29 @@
+{
+	"format": "jdata-texture-v2",
+	"id": "asphalt_highway",
+	"seed": 721107,
+	"width": 512,
+	"height": 512,
+	"colorSpace": "srgb",
+	"targetFormat": "webp",
+	"repeat": [1, 6],
+	"anisotropy": 8,
+	"layers": [
+		{ "op": "fill", "color": "#23272f" },
+		{
+			"op": "noise_speckle",
+			"seedOffset": 3,
+			"count": 4800,
+			"size": 2,
+			"minRgb": [26, 29, 34],
+			"maxRgb": [50, 54, 60],
+			"alpha": 1
+		},
+		{ "op": "rect", "x": 10, "y": 0, "w": 6, "h": 512, "color": "rgba(241, 245, 249, 0.78)" },
+		{ "op": "rect", "x": 496, "y": 0, "w": 6, "h": 512, "color": "rgba(241, 245, 249, 0.78)" },
+		{ "op": "rect", "x": 248, "y": 0, "w": 5, "h": 512, "color": "#eab308" },
+		{ "op": "rect", "x": 259, "y": 0, "w": 5, "h": 512, "color": "#eab308" },
+		{ "op": "dashed_line", "orientation": "vertical", "position": 130, "dashLength": 36, "gapLength": 34, "thickness": 4, "color": "rgba(248, 250, 252, 0.75)", "start": 0, "end": 512 },
+		{ "op": "dashed_line", "orientation": "vertical", "position": 378, "dashLength": 36, "gapLength": 34, "thickness": 4, "color": "rgba(248, 250, 252, 0.75)", "start": 0, "end": 512 }
+	]
+}

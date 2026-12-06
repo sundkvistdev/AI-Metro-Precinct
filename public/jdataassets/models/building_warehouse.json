@@ -1,0 +1,23 @@
+{
+	"format": "jdata-model-v2",
+	"id": "building_warehouse",
+	"seed": 920103,
+	"flags": { "category": "building", "collidable": true, "castShadow": true, "receiveShadow": true },
+	"materials": {
+		"siding": { "type": "standard", "color": "#cbd5e1", "roughness": 0.72, "metalness": 0.35, "textureRef": "facade_warehouse" },
+		"steelRoof": { "type": "standard", "color": "#334155", "roughness": 0.6, "metalness": 0.48 },
+		"skylight": { "type": "standard", "color": "#93c5fd", "emissive": "#38bdf8", "emissiveIntensity": 0.22, "roughness": 0.25 },
+		"hazard": { "type": "standard", "color": "#f59e0b", "roughness": 0.5 }
+	},
+	"parts": [
+		{ "id": "main_hall", "kind": "box", "dimensions": [1.0, 0.72, 1.0], "position": [0, 0.36, 0], "materialRef": "siding", "castShadow": true, "receiveShadow": true },
+		{ "id": "saw_bay_1", "kind": "box", "dimensions": [0.96, 0.16, 0.26], "position": [0, 0.78, -0.32], "rotation": [0.24, 0, 0], "materialRef": "steelRoof", "castShadow": true },
+		{ "id": "saw_bay_2", "kind": "box", "dimensions": [0.96, 0.16, 0.26], "position": [0, 0.78, 0.0], "rotation": [0.24, 0, 0], "materialRef": "steelRoof", "castShadow": true },
+		{ "id": "saw_bay_3", "kind": "box", "dimensions": [0.96, 0.16, 0.26], "position": [0, 0.78, 0.32], "rotation": [0.24, 0, 0], "materialRef": "steelRoof", "castShadow": true },
+		{ "id": "skylight_1", "kind": "box", "dimensions": [0.84, 0.07, 0.03], "position": [0, 0.80, -0.19], "materialRef": "skylight" },
+		{ "id": "skylight_2", "kind": "box", "dimensions": [0.84, 0.07, 0.03], "position": [0, 0.80, 0.13], "materialRef": "skylight" },
+		{ "id": "dock_canopy", "kind": "box", "dimensions": [0.82, 0.04, 0.14], "position": [0, 0.44, 0.54], "materialRef": "hazard", "castShadow": true },
+		{ "id": "exhaust_1", "kind": "cylinder", "dimensions": [0.04, 0.045, 0.16, 10], "position": [-0.32, 0.90, -0.32], "materialRef": "steelRoof", "castShadow": true },
+		{ "id": "exhaust_2", "kind": "cylinder", "dimensions": [0.04, 0.045, 0.16, 10], "position": [0.32, 0.90, 0.32], "materialRef": "steelRoof", "castShadow": true }
+	]
+}

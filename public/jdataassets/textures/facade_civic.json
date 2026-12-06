@@ -1,0 +1,26 @@
+{
+	"format": "jdata-texture-v2",
+	"id": "facade_civic",
+	"seed": 721105,
+	"width": 512,
+	"height": 512,
+	"colorSpace": "srgb",
+	"targetFormat": "webp",
+	"anisotropy": 8,
+	"layers": [
+		{ "op": "fill", "color": "#d6cfc2" },
+		{
+			"op": "facade_windows",
+			"seedOffset": 71,
+			"cols": 7,
+			"rows": 5,
+			"trimColor": "#b8ae9c",
+			"frameColor": "#57534e",
+			"litChance": 0.25,
+			"litColor": "#fde68a",
+			"coolColors": ["#44403c", "#292524"]
+		},
+		{ "op": "rect", "x": 0, "y": 0, "w": 512, "h": 28, "color": "#a8a29e" },
+		{ "op": "rect", "x": 0, "y": 476, "w": 512, "h": 36, "color": "#78716c" }
+	]
+}

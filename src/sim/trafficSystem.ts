@@ -10,6 +10,7 @@ import { TextureRegistry } from '../assets/textureRegistry';
 import { StaticObstacleBVH } from './bvh';
 import {
   AvoidanceVehicleProxy,
+  ImpatienceReverseState,
   computeAvoidanceSteerAndSpeed,
   updateImpatienceAndReverse,
 } from './drivingAvoidance';
@@ -138,12 +139,13 @@ export function spawnCivilianTraffic(
     const sampled = roadGraph.sampleDirectedEdge(startNode, nextNode, t);
     const ux = sampled.tx;
     const uz = sampled.tz;
-    const rx = -uz * laneOffset;
-    const rz = ux * laneOffset;
+    const carLane = roadGraph.getEdgeLaneOffset(startNode.id, nextNode.id, false, i);
+    const rx = -uz * carLane;
+    const rz = ux * carLane;
 
     const px = sampled.x + rx;
     const pz = sampled.z + rz;
-    const pos = new THREE.Vector3(px, getSurfaceHeight(px, pz, surface), pz);
+    const pos = new THREE.Vector3(px, getSurfaceHeight(px, pz, surface, sampled.y), pz);
     const yaw = Math.atan2(ux, uz);
     const initSpeed = 7.5 + (i % 4) * 1.1;
     const dyn = createVehicleDynState();
@@ -163,6 +165,10 @@ export function spawnCivilianTraffic(
       destNodeId !== nextNode.id ? roadGraph.findNodePath(nextNode.id, destNodeId) : [];
     const routeQueue = plannedNodes.slice(1).map((n) => n.id);
 
+    const laneIdx = i % 2;
+    const initEdgeInfo = roadGraph.getEdgeLaneInfo(startNode.id, nextNode.id, laneIdx);
+    const carMass = variant === 'van' ? 1.45 : variant === 'taxi' ? 1.2 : 1.12;
+
     civilianCars.push({
       id: `civ-${i}`,
       rig,
@@ -179,6 +185,10 @@ export function spawnCivilianTraffic(
       junctionPauseTimer: 0,
       junctionWaitNodeId: undefined,
       turnApex: null,
+      laneIndex: laneIdx,
+      laneLateralPos: initEdgeInfo.laneOffset,
+      laneChangeCooldown: 0,
+      mass: carMass,
       lateralYield: 0,
       stunTimer: 0,
       impatience: 0,
@@ -344,7 +354,12 @@ export function updateCivilianTraffic(
           dt,
         );
       }
-      car.pos.y = getSurfaceHeight(car.pos.x, car.pos.z, surfaceSource);
+      car.pos.y = THREE.MathUtils.damp(
+        car.pos.y,
+        getSurfaceHeight(car.pos.x, car.pos.z, surfaceSource, car.pos.y),
+        14,
+        dt,
+      );
       car.rig.root.position.copy(car.pos);
       car.rig.root.rotation.y = car.yaw;
       continue;
@@ -353,6 +368,10 @@ export function updateCivilianTraffic(
     const currNode = roadGraph.getNodeById(car.currentNodeId);
     const nextNode = roadGraph.getNodeById(car.nextNodeId);
     if (!currNode || !nextNode) continue;
+
+    car.laneChangeCooldown = Math.max(0, (car.laneChangeCooldown ?? 0) - dt);
+    const curLaneIdx = car.laneIndex ?? (i % 2);
+    let edgeInfo = roadGraph.getEdgeLaneInfo(currNode.id, nextNode.id, curLaneIdx);
 
     const exitSample = roadGraph.sampleDirectedEdge(currNode, nextNode, 0.94);
     const ux = exitSample.tx;
@@ -367,7 +386,58 @@ export function updateCivilianTraffic(
     }
     car.lateralYield = THREE.MathUtils.damp(car.lateralYield, sirenNear ? 2.1 : 0, 5, dt);
 
-    const laneOff = baseLaneOffset + car.lateralYield;
+    const fwdXNow = Math.sin(car.yaw);
+    const fwdZNow = Math.cos(car.yaw);
+    const rightXNow = Math.cos(car.yaw);
+    const rightZNow = -Math.sin(car.yaw);
+
+    // Multi-lane overtaking: change to adjacent directional lane if blocked by slower vehicle ahead
+    if (!car.turnApex && edgeInfo.dirLanes >= 2 && (car.laneChangeCooldown ?? 0) <= 0 && !sirenNear) {
+      const progNow = roadGraph.findDirectedEdgeProgress(car.pos.x, car.pos.z, currNode, nextNode);
+      const roadRightX = -progNow.tz;
+      const roadRightZ = progNow.tx;
+      let slowAhead = false;
+      for (const other of allVehicles) {
+        if (other.id === car.id) continue;
+        const odx = other.x - car.pos.x;
+        const odz = other.z - car.pos.z;
+        const fwdD = odx * fwdXNow + odz * fwdZNow;
+        if (fwdD < 2.6 || fwdD > 16.0) continue;
+        const latD = Math.abs(odx * rightXNow + odz * rightZNow);
+        if (latD < edgeInfo.laneWidth * 0.62 && other.speed < Math.max(4.5, car.speed - 0.8)) {
+          slowAhead = true;
+          break;
+        }
+      }
+      if (slowAhead) {
+        const candLane = (edgeInfo.clampedLane + 1) % edgeInfo.dirLanes;
+        const candInfo = roadGraph.getEdgeLaneInfo(currNode.id, nextNode.id, candLane);
+        let candClear = true;
+        for (const other of allVehicles) {
+          if (other.id === car.id) continue;
+          const odx = other.x - car.pos.x;
+          const odz = other.z - car.pos.z;
+          const fwdD = odx * progNow.tx + odz * progNow.tz;
+          if (fwdD < -9.0 || fwdD > 15.0) continue;
+          const otherLat = (other.x - progNow.projX) * roadRightX + (other.z - progNow.projZ) * roadRightZ;
+          if (Math.abs(otherLat - candInfo.laneOffset) < candInfo.laneWidth * 0.72) {
+            candClear = false;
+            break;
+          }
+        }
+        if (candClear) {
+          car.laneIndex = candLane;
+          car.laneChangeCooldown = 3.2;
+          edgeInfo = candInfo;
+        }
+      }
+    }
+
+    const desiredLaneOff = edgeInfo.laneOffset + car.lateralYield;
+    if (car.laneLateralPos === undefined) car.laneLateralPos = desiredLaneOff;
+    car.laneLateralPos = THREE.MathUtils.damp(car.laneLateralPos, desiredLaneOff, 4.6, dt);
+
+    const laneOff = car.laneLateralPos;
     const rx = -uz * laneOff;
     const rz = ux * laneOff;
 
@@ -376,20 +446,26 @@ export function updateCivilianTraffic(
     let targetX = endTargetX;
     let targetZ = endTargetZ;
 
+    const lookDist = THREE.MathUtils.clamp(6.8 + Math.abs(car.speed) * 0.34, 6.8, 15.0);
+    const guidance = !car.turnApex
+      ? roadGraph.computeLaneFollowGuidance(
+          car.pos.x,
+          car.pos.z,
+          currNode,
+          nextNode,
+          car.laneIndex ?? (i % 2),
+          lookDist,
+          laneOff - edgeInfo.laneOffset,
+          false,
+        )
+      : null;
+
     if (car.turnApex) {
       targetX = car.turnApex.x;
       targetZ = car.turnApex.z;
-    } else {
-      const prog = roadGraph.findDirectedEdgeProgress(car.pos.x, car.pos.z, currNode, nextNode);
-      if (prog.isCurved && prog.t < 0.85) {
-        const ahead = roadGraph.sampleDirectedEdge(
-          currNode,
-          nextNode,
-          Math.min(0.95, prog.t + 0.25),
-        );
-        targetX = ahead.x - ahead.tz * laneOff;
-        targetZ = ahead.z + ahead.tx * laneOff;
-      }
+    } else if (guidance && (guidance.progressT < 0.88 || nextNode.nodeType === 'join')) {
+      targetX = guidance.aimX;
+      targetZ = guidance.aimZ;
     }
 
     if (car.junctionPauseTimer > 0) {
@@ -406,8 +482,8 @@ export function updateCivilianTraffic(
     }
 
     const endDist = car.turnApex ? dist : Math.hypot(endTargetX - car.pos.x, endTargetZ - car.pos.z);
-    const fwdX = Math.sin(car.yaw);
-    const fwdZ = Math.cos(car.yaw);
+    const fwdX = fwdXNow;
+    const fwdZ = fwdZNow;
     const passedTarget =
       (endTargetX - car.pos.x) * fwdX + (endTargetZ - car.pos.z) * fwdZ < -1.0 && endDist < 14;
 
@@ -446,14 +522,21 @@ export function updateCivilianTraffic(
 
         const afterNode = roadGraph.getNodeById(pick) ?? nextNode;
         const nextEntry = roadGraph.sampleDirectedEdge(nextNode, afterNode, 0.06);
-        const nrx = -nextEntry.tz * baseLaneOffset;
-        const nrz = nextEntry.tx * baseLaneOffset;
+        const nextEdgeLane = roadGraph.getEdgeLaneOffset(
+          nextNode.id,
+          afterNode.id,
+          false,
+          car.laneIndex ?? (i % 2),
+        );
+        const nrx = -nextEntry.tz * nextEdgeLane;
+        const nrz = nextEntry.tx * nextEdgeLane;
+        const turnDot = ux * nextEntry.tx + uz * nextEntry.tz;
 
-        if (nextNode.nodeType !== 'join') {
+        if (nextNode.nodeType !== 'join' && turnDot < 0.92) {
           car.turnApex = new THREE.Vector3(
-            nextNode.x + (rx + nrx) * 0.5,
-            roadGraph.roadSurfaceY,
-            nextNode.z + (rz + nrz) * 0.5,
+            nextNode.x + (rx + nrx) * 0.52,
+            nextNode.y,
+            nextNode.z + (rz + nrz) * 0.52,
           );
         }
         car.prevNodeId = car.currentNodeId;
@@ -512,6 +595,11 @@ export function updateCivilianTraffic(
           ? 1.5
           : car.maxSpeed * turnPenalty * junctionSlowFactor;
 
+      const corridorForAvoid =
+        guidance && guidance.progressT > 0.08 && guidance.progressT < 0.88
+          ? guidance.corridor
+          : null;
+
       const avoid = computeAvoidanceSteerAndSpeed({
         selfId: car.id,
         pos: car.pos,
@@ -521,7 +609,7 @@ export function updateCivilianTraffic(
         selfHalfL: 2.24,
         baseDesiredYaw,
         baseSpeed: baseGoal,
-        prevSteerBias: 0,
+        prevSteerBias: car.avoidanceSteer ?? 0,
         canOvertake: car.impatience >= 0.5 && !spikeAhead && !junctionHold,
         allVehicles,
         pedestrians,
@@ -529,18 +617,29 @@ export function updateCivilianTraffic(
         dt,
         recklessness: car.impatience * 0.42,
         impatience: car.impatience,
+        postReverseTimer: car.postReverseTimer,
+        postReverseDir: car.postReverseDir,
+        laneCorridor: corridorForAvoid,
       });
+      car.avoidanceSteer = avoid.nextSteerBias;
       car.debugAvoidActive =
         avoid.wallBlocked || avoid.vehicleBlocked || Math.abs(avoid.nextSteerBias) > 0.05;
 
-      const revState = {
+      const revState: ImpatienceReverseState = {
         impatience: car.impatience,
         stuckTimer: car.stuckTimer,
         reverseTimer: car.reverseTimer,
         reverseSteerDir: car.reverseSteerDir,
         stallCount: car.stallCount,
+        reverseElapsed: car.reverseElapsed,
+        reverseAnchorX: car.reverseAnchorX,
+        reverseAnchorZ: car.reverseAnchorZ,
+        reverseProgressTimer: car.reverseProgressTimer,
+        postReverseTimer: car.postReverseTimer,
+        postReverseDir: car.postReverseDir,
       };
       const revStep = updateImpatienceAndReverse(revState, {
+        pos: car.pos,
         baseGoalSpeed: spikeAhead || sirenNear || junctionHold ? 0 : baseGoal,
         actualSpeed: car.speed,
         avoid,
@@ -554,6 +653,12 @@ export function updateCivilianTraffic(
       car.reverseTimer = revState.reverseTimer;
       car.reverseSteerDir = revState.reverseSteerDir;
       car.stallCount = revState.stallCount ?? 0;
+      car.reverseElapsed = revState.reverseElapsed;
+      car.reverseAnchorX = revState.reverseAnchorX;
+      car.reverseAnchorZ = revState.reverseAnchorZ;
+      car.reverseProgressTimer = revState.reverseProgressTimer;
+      car.postReverseTimer = revState.postReverseTimer;
+      car.postReverseDir = revState.postReverseDir;
 
       if (revStep.justFinishedReverse && dist < 18) {
         const alt = nextNode.neighbors.filter(
@@ -579,7 +684,8 @@ export function updateCivilianTraffic(
           maxBrake: 11.2,
           maxSteerRate: 2.2,
           lateralGrip: grip,
-          mass: 1.0,
+          mass: car.mass ?? 1.15,
+          wheelbase: 2.76,
           reverseTurnDir: revStep.isReversing ? car.reverseSteerDir : 0,
         },
         dt,
@@ -587,10 +693,22 @@ export function updateCivilianTraffic(
       car.yaw = yawState.yaw;
       car.speed = signedSpeed;
 
-      applyVehicleWheelVisuals(car.rig.wheels, undefined, car.speed, car.dyn.steerAngle, 0.33, dt);
+      applyVehicleWheelVisuals(
+        car.rig.wheels,
+        car.rig.frontWheels,
+        car.speed,
+        car.dyn.steerAngle,
+        0.33,
+        dt,
+      );
     }
 
-    car.pos.y = getSurfaceHeight(car.pos.x, car.pos.z, surfaceSource);
+    car.pos.y = THREE.MathUtils.damp(
+      car.pos.y,
+      getSurfaceHeight(car.pos.x, car.pos.z, surfaceSource, car.pos.y),
+      14,
+      dt,
+    );
     car.rig.root.position.copy(car.pos);
     car.rig.root.rotation.y = car.yaw;
   }

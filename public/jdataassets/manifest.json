@@ -6,6 +6,7 @@
   "defaultMap": "metro_default",
   "maps": {
     "metro_default": "/jdataassets/maps/metro_default.json",
+    "apex_bridge_metro": "/jdataassets/maps/apex_bridge_metro.json",
     "harbor_industrial": "/jdataassets/maps/harbor_industrial.json"
   },
   "lightbars": {
@@ -47,7 +48,14 @@
     "light_halo": "/jdataassets/textures/light_halo.json",
     "light_cookie_rotator": "/jdataassets/textures/light_cookie_rotator.json",
     "roughness_asphalt": "/jdataassets/textures/roughness_asphalt.json",
-    "roughness_concrete": "/jdataassets/textures/roughness_concrete.json"
+    "roughness_concrete": "/jdataassets/textures/roughness_concrete.json",
+    "facade_glass_tower": "/jdataassets/textures/facade_glass_tower.json",
+    "facade_hospital": "/jdataassets/textures/facade_hospital.json",
+    "hospital_sign": "/jdataassets/textures/hospital_sign.json",
+    "facade_warehouse": "/jdataassets/textures/facade_warehouse.json",
+    "facade_civic": "/jdataassets/textures/facade_civic.json",
+    "facade_townhouse": "/jdataassets/textures/facade_townhouse.json",
+    "asphalt_highway": "/jdataassets/textures/asphalt_highway.json"
   },
   "models": {
     "police_cruiser": "/jdataassets/models/police_cruiser.json",
@@ -70,6 +78,12 @@
     "building_station_hall": "/jdataassets/models/building_station_hall.json",
     "building_station_glass": "/jdataassets/models/building_station_glass.json",
     "building_trim": "/jdataassets/models/building_trim.json",
+    "building_skyscraper": "/jdataassets/models/building_skyscraper.json",
+    "building_hospital": "/jdataassets/models/building_hospital.json",
+    "building_warehouse": "/jdataassets/models/building_warehouse.json",
+    "building_parking_garage": "/jdataassets/models/building_parking_garage.json",
+    "building_civic_dome": "/jdataassets/models/building_civic_dome.json",
+    "building_townhouse": "/jdataassets/models/building_townhouse.json",
     "prop_fountain": "/jdataassets/models/prop_fountain.json",
     "prop_sign": "/jdataassets/models/prop_sign.json",
     "prop_beacon": "/jdataassets/models/prop_beacon.json",

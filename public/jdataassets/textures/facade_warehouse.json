@@ -1,0 +1,27 @@
+{
+	"format": "jdata-texture-v2",
+	"id": "facade_warehouse",
+	"seed": 721104,
+	"width": 512,
+	"height": 512,
+	"colorSpace": "srgb",
+	"targetFormat": "webp",
+	"anisotropy": 8,
+	"layers": [
+		{ "op": "fill", "color": "#475569" },
+		{
+			"op": "noise_speckle",
+			"seedOffset": 5,
+			"count": 2800,
+			"size": 2,
+			"minRgb": [58, 66, 78],
+			"maxRgb": [95, 106, 120],
+			"alpha": 0.65
+		},
+		{ "op": "grid_lines", "stepX": 16, "stepY": 512, "lineWidth": 3, "color": "rgba(15, 23, 42, 0.35)" },
+		{ "op": "rect", "x": 42, "y": 310, "w": 170, "h": 190, "color": "#334155", "strokeColor": "#f59e0b", "strokeWidth": 6 },
+		{ "op": "rect", "x": 300, "y": 310, "w": 170, "h": 190, "color": "#334155", "strokeColor": "#f59e0b", "strokeWidth": 6 },
+		{ "op": "grid_lines", "stepX": 512, "stepY": 24, "lineWidth": 3, "color": "rgba(15, 23, 42, 0.28)" },
+		{ "op": "rect", "x": 40, "y": 90, "w": 432, "h": 48, "color": "#1e293b", "strokeColor": "#64748b", "strokeWidth": 4 }
+	]
+}

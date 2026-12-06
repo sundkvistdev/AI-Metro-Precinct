@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   CustomMapAsset,
   EngineConfigAsset,
+  MapRoadEdgeDef,
+  MapRoadNodeDef,
   MapZoneDef,
   RoadNodePriority,
   RoadNodeType,
@@ -12,6 +14,36 @@ export type WorldConfig = EngineConfigAsset['world'];
 
 function isCustomMap(src: CustomMapAsset | WorldConfig): src is CustomMapAsset {
   return 'roadNetwork' in src;
+}
+
+export function smoothstep01(t: number): number {
+  const c = THREE.MathUtils.clamp(t, 0, 1);
+  return c * c * (3 - 2 * c);
+}
+
+export function sampleEdgeElevation(
+  ay: number,
+  by: number,
+  t: number,
+  arcLen = 20,
+): { y: number; ty: number } {
+  const dy = by - ay;
+  if (Math.abs(dy) < 1e-4) {
+    return { y: ay, ty: 0 };
+  }
+  const c = THREE.MathUtils.clamp(t, 0, 1);
+  if (Math.abs(dy) > 0.25) {
+    const s = c * c * (3 - 2 * c);
+    const ds = 6 * c * (1 - c);
+    return {
+      y: ay + dy * s,
+      ty: (dy * ds) / Math.max(1, arcLen),
+    };
+  }
+  return {
+    y: ay + dy * c,
+    ty: dy / Math.max(1, arcLen),
+  };
 }
 
 export function sampleEdgeBezier(
@@ -127,22 +159,52 @@ export function getSurfaceHeight(
   x: number,
   z: number,
   source: CustomMapAsset | WorldConfig,
+  hintY?: number,
 ): number {
   if (isCustomMap(source)) {
     const { bounds, surfaceHeights, roadNetwork, zones } = source;
+    const baseRoadY = surfaceHeights.road;
     if (Math.abs(x) <= bounds.halfSize + 40 && Math.abs(z) <= bounds.halfSize + 40) {
-      const roadHalf = roadNetwork.roadWidth * 0.5;
-      const roadHalfSq = roadHalf * roadHalf;
+      const defaultRoadHalf = roadNetwork.roadWidth * 0.5;
+      const nodeById = new Map<number, MapRoadNodeDef>();
+      const nodeMaxWidth = new Map<number, number>();
+      for (let i = 0; i < roadNetwork.nodes.length; i++) {
+        nodeById.set(roadNetwork.nodes[i].id, roadNetwork.nodes[i]);
+      }
+      for (let i = 0; i < roadNetwork.edges.length; i++) {
+        const e = roadNetwork.edges[i];
+        const w = e.roadWidth ?? roadNetwork.roadWidth;
+        nodeMaxWidth.set(e.from, Math.max(nodeMaxWidth.get(e.from) ?? 0, w));
+        nodeMaxWidth.set(e.to, Math.max(nodeMaxWidth.get(e.to) ?? 0, w));
+      }
 
-      // Fast node check first
-      const nodeById = new Map<number, { x: number; z: number }>();
+      let bestRoadY: number | null = null;
+      let bestRoadDiff = Infinity;
+
+      const considerRoadHeight = (candY: number): void => {
+        if (hintY === undefined) {
+          // Ground entities/props ignore high overpass decks
+          if (candY <= baseRoadY + 1.35) {
+            if (bestRoadY === null || candY < bestRoadY) {
+              bestRoadY = candY;
+            }
+          }
+          return;
+        }
+        const diff = Math.abs(candY - hintY);
+        if (diff < bestRoadDiff) {
+          bestRoadDiff = diff;
+          bestRoadY = candY;
+        }
+      };
+
       for (let i = 0; i < roadNetwork.nodes.length; i++) {
         const n = roadNetwork.nodes[i];
-        nodeById.set(n.id, n);
+        const nh = (nodeMaxWidth.get(n.id) ?? roadNetwork.roadWidth) * 0.5;
         const dx = x - n.x;
         const dz = z - n.z;
-        if (dx * dx + dz * dz <= roadHalfSq * 1.15) {
-          return surfaceHeights.road;
+        if (dx * dx + dz * dz <= nh * nh * 1.18) {
+          considerRoadHeight(n.y ?? baseRoadY);
         }
       }
 
@@ -151,19 +213,29 @@ export function getSurfaceHeight(
         const a = nodeById.get(e.from);
         const b = nodeById.get(e.to);
         if (!a || !b) continue;
-        if (
-          distToEdge2D(x, z, a.x, a.z, b.x, b.z, e.ctrlX, e.ctrlZ).distSq <= roadHalfSq
-        ) {
-          return surfaceHeights.road;
+        const edgeHalf = (e.roadWidth ?? roadNetwork.roadWidth) * 0.5;
+        const proj = distToEdge2D(x, z, a.x, a.z, b.x, b.z, e.ctrlX, e.ctrlZ);
+        if (proj.distSq <= edgeHalf * edgeHalf) {
+          const ay = a.y ?? baseRoadY;
+          const by = b.y ?? baseRoadY;
+          const ey = sampleEdgeElevation(ay, by, proj.t).y;
+          considerRoadHeight(ey);
         }
       }
 
       if (roadNetwork.extraStrips) {
+        const roadHalfSq = defaultRoadHalf * defaultRoadHalf;
         for (let i = 0; i < roadNetwork.extraStrips.length; i++) {
           const s = roadNetwork.extraStrips[i];
           if (distToSegmentSq2D(x, z, s.x1, s.z1, s.x2, s.z2).distSq <= roadHalfSq) {
-            return surfaceHeights.road;
+            considerRoadHeight(baseRoadY);
           }
+        }
+      }
+
+      if (bestRoadY !== null) {
+        if (hintY === undefined || bestRoadDiff <= 3.2) {
+          return bestRoadY;
         }
       }
 
@@ -185,6 +257,10 @@ export function getSurfaceHeight(
         if (zDef.kind === 'sidewalk' && pointInZone(x, z, zDef)) {
           return surfaceHeights.sidewalk;
         }
+      }
+
+      if (bestRoadY !== null && hintY !== undefined && bestRoadDiff < 4.5) {
+        return bestRoadY;
       }
     }
     return surfaceHeights.terrain;
@@ -254,7 +330,7 @@ export function pruneLeadingWaypoints(
     const dz = wp.z - pos.z;
     const dist = Math.hypot(dx, dz);
     const dot = dx * fwdX + dz * fwdZ;
-    const shouldDrop = dist < 4.8 || (dist < 18 && dot < 1.2);
+    const shouldDrop = dist < 4.5 || (dist < 12.5 && dot < -0.5);
     if (!shouldDrop) break;
 
     if (staticBvh && nextWp) {
@@ -263,7 +339,7 @@ export function pruneLeadingWaypoints(
       const nlen = Math.hypot(ndx, ndz);
       if (
         nlen > 0.1 &&
-        !staticBvh.sweepCorridor(pos.x, pos.z, ndx / nlen, ndz / nlen, nlen, 1.35).clear
+        !staticBvh.sweepCorridor(pos.x, pos.z, ndx / nlen, ndz / nlen, nlen, 1.55).clear
       ) {
         break;
       }
@@ -272,13 +348,221 @@ export function pruneLeadingWaypoints(
   }
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function intersectLines2D(
+  p1x: number,
+  p1z: number,
+  d1x: number,
+  d1z: number,
+  p2x: number,
+  p2z: number,
+  d2x: number,
+  d2z: number,
+): { x: number; z: number } | null {
+  const det = d1x * d2z - d1z * d2x;
+  if (Math.abs(det) < 0.08) return null;
+  const rx = p2x - p1x;
+  const rz = p2z - p1z;
+  const t = (rx * d2z - rz * d2x) / det;
+  const s = (rx * d1z - rz * d1x) / det;
+  if (t < 2 || t > 90 || s > -2 || s < -90) return null;
+  return { x: p1x + d1x * t, z: p1z + d1z * t };
+}
+
+/**
+ * Computes smooth Bezier curve control points for curved/angled join corridors
+ * and smooths elevation gradients across multi-segment bridges/ramps.
+ */
+export function autoSmoothMapRoadNetwork(map: CustomMapAsset): {
+  curvedCount: number;
+  leveledCount: number;
+} {
+  const baseRoadY = map.surfaceHeights.road;
+  const nodeById = new Map<number, MapRoadNodeDef>();
+  const edgesByNode = new Map<number, MapRoadEdgeDef[]>();
+  for (const n of map.roadNetwork.nodes) {
+    if (n.y === undefined || !Number.isFinite(n.y)) {
+      n.y = baseRoadY;
+    }
+    nodeById.set(n.id, n);
+    edgesByNode.set(n.id, []);
+  }
+  for (const e of map.roadNetwork.edges) {
+    edgesByNode.get(e.from)?.push(e);
+    edgesByNode.get(e.to)?.push(e);
+  }
+
+  let curvedCount = 0;
+  for (const e of map.roadNetwork.edges) {
+    const a = nodeById.get(e.from);
+    const b = nodeById.get(e.to);
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len;
+    const uz = dz / len;
+
+    // Look for adjacent join continuation tangents at either end
+    let tanAx = ux;
+    let tanAz = uz;
+    let hasTanA = false;
+    const incA = (edgesByNode.get(a.id) ?? []).filter((other) => other !== e);
+    if (a.nodeType === 'join' && incA.length === 1) {
+      const prevId = incA[0].from === a.id ? incA[0].to : incA[0].from;
+      const prev = nodeById.get(prevId);
+      if (prev) {
+        const pdx = a.x - prev.x;
+        const pdz = a.z - prev.z;
+        const plen = Math.hypot(pdx, pdz) || 1;
+        tanAx = pdx / plen;
+        tanAz = pdz / plen;
+        hasTanA = true;
+      }
+    }
+
+    let tanBx = ux;
+    let tanBz = uz;
+    let hasTanB = false;
+    const incB = (edgesByNode.get(b.id) ?? []).filter((other) => other !== e);
+    if (b.nodeType === 'join' && incB.length === 1) {
+      const nextId = incB[0].from === b.id ? incB[0].to : incB[0].from;
+      const next = nodeById.get(nextId);
+      if (next) {
+        const ndx = next.x - b.x;
+        const ndz = next.z - b.z;
+        const nlen = Math.hypot(ndx, ndz) || 1;
+        tanBx = ndx / nlen;
+        tanBz = ndz / nlen;
+        hasTanB = true;
+      }
+    }
+
+    if (e.smoothCurve || ((hasTanA || hasTanB) && (tanAx * ux + tanAz * uz < 0.985 || tanBx * ux + tanBz * uz < 0.985))) {
+      const hit = intersectLines2D(a.x, a.z, tanAx, tanAz, b.x, b.z, tanBx, tanBz);
+      if (hit) {
+        e.ctrlX = round2(hit.x);
+        e.ctrlZ = round2(hit.z);
+        e.smoothCurve = true;
+        curvedCount += 1;
+      } else if (e.smoothCurve && (e.ctrlX === undefined || e.ctrlZ === undefined)) {
+        const off = Math.min(20, Math.max(6, len * 0.2));
+        e.ctrlX = round2((a.x + b.x) * 0.5 - uz * off);
+        e.ctrlZ = round2((a.z + b.z) * 0.5 + ux * off);
+        curvedCount += 1;
+      }
+    }
+  }
+
+  // Smooth intermediate join elevations along elevated corridors
+  let leveledCount = 0;
+  for (const n of map.roadNetwork.nodes) {
+    const inc = edgesByNode.get(n.id) ?? [];
+    if (n.nodeType === 'join' && inc.length === 2) {
+      const id1 = inc[0].from === n.id ? inc[0].to : inc[0].from;
+      const id2 = inc[1].from === n.id ? inc[1].to : inc[1].from;
+      const n1 = nodeById.get(id1);
+      const n2 = nodeById.get(id2);
+      if (n1 && n2) {
+        const y1 = n1.y ?? baseRoadY;
+        const y2 = n2.y ?? baseRoadY;
+        const curY = n.y ?? baseRoadY;
+        // Keep intentional bridge crowns elevated above both endpoints, only fix spikes/dips
+        if (
+          (curY < Math.min(y1, y2) - 0.1 && Math.max(y1, y2) > baseRoadY + 0.3) ||
+          (curY === baseRoadY && (y1 > baseRoadY + 0.3 || y2 > baseRoadY + 0.3))
+        ) {
+          n.y = round2((y1 + y2) * 0.5);
+          leveledCount += 1;
+        }
+      }
+    }
+  }
+
+  return { curvedCount, leveledCount };
+}
+
+/**
+ * Normalizes junction metadata, default lane counts/widths, and welds
+ * tangent continuity across shared join nodes.
+ */
+export function smoothWeldRoadJunctions(map: CustomMapAsset): { adjustedCount: number } {
+  const defaultW = map.roadNetwork.roadWidth || 14;
+  const nodeById = new Map<number, MapRoadNodeDef>();
+  const deg = new Map<number, number>();
+  const edgesByNode = new Map<number, MapRoadEdgeDef[]>();
+  for (const n of map.roadNetwork.nodes) {
+    nodeById.set(n.id, n);
+    deg.set(n.id, 0);
+    edgesByNode.set(n.id, []);
+    if (n.y === undefined) n.y = map.surfaceHeights.road;
+  }
+
+  let adjustedCount = 0;
+  for (const e of map.roadNetwork.edges) {
+    deg.set(e.from, (deg.get(e.from) ?? 0) + 1);
+    deg.set(e.to, (deg.get(e.to) ?? 0) + 1);
+    edgesByNode.get(e.from)?.push(e);
+    edgesByNode.get(e.to)?.push(e);
+
+    if (e.roadWidth === undefined) {
+      e.roadWidth = defaultW;
+      adjustedCount += 1;
+    }
+    if (e.lanesForward === undefined) {
+      e.lanesForward = e.roadWidth >= 16 ? 2 : 1;
+    }
+    if (e.lanesBackward === undefined) {
+      e.lanesBackward = e.oneWay ? 0 : e.roadWidth >= 16 ? 2 : 1;
+    }
+  }
+
+  // Straighten tiny near-collinear jitters on join nodes & enforce nodeType consistency
+  for (const n of map.roadNetwork.nodes) {
+    const count = deg.get(n.id) ?? 0;
+    if (count >= 3 && n.nodeType === 'join') {
+      n.nodeType = 'junction';
+      adjustedCount += 1;
+    } else if (count === 2 && n.nodeType === 'join') {
+      const inc = edgesByNode.get(n.id) ?? [];
+      if (inc.length === 2 && inc[0].ctrlX === undefined && inc[1].ctrlX === undefined) {
+        const a = nodeById.get(inc[0].from === n.id ? inc[0].to : inc[0].from);
+        const b = nodeById.get(inc[1].from === n.id ? inc[1].to : inc[1].from);
+        if (a && b) {
+          const abx = b.x - a.x;
+          const abz = b.z - a.z;
+          const abLenSq = abx * abx + abz * abz;
+          if (abLenSq > 1) {
+            const t = THREE.MathUtils.clamp(((n.x - a.x) * abx + (n.z - a.z) * abz) / abLenSq, 0.1, 0.9);
+            const px = a.x + abx * t;
+            const pz = a.z + abz * t;
+            const off = Math.hypot(n.x - px, n.z - pz);
+            if (off > 0.05 && off < 1.8) {
+              n.x = round2(px);
+              n.z = round2(pz);
+              adjustedCount += 1;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { adjustedCount };
+}
+
 export interface RoadNode {
   id: number;
   gx: number;
   gz: number;
   x: number;
+  y: number;
   z: number;
   neighbors: number[];
+  connectedIds: number[];
   nodeType: RoadNodeType;
   hasCrosswalk: boolean;
   priority: RoadNodePriority;
@@ -292,6 +576,45 @@ export interface RoadEdge {
   length: number;
   ctrlX?: number;
   ctrlZ?: number;
+  roadWidth: number;
+  lanesForward: number;
+  lanesBackward: number;
+  oneWay: boolean;
+  isBridge: boolean;
+  bridgeStyle?: 'concrete' | 'steel_arch' | 'viaduct';
+}
+
+export interface EdgeLaneInfo {
+  dirLanes: number;
+  clampedLane: number;
+  laneOffset: number;
+  laneWidth: number;
+  minRoadLat: number;
+  maxRoadLat: number;
+  oneWay: boolean;
+  usableHalf: number;
+}
+
+export interface LaneCorridorContext {
+  roadRightX: number;
+  roadRightZ: number;
+  carCenterLat: number;
+  laneTargetLat: number;
+  minRoadLat: number;
+  maxRoadLat: number;
+  dirLanes: number;
+  laneWidth: number;
+  canCrossCenterline: boolean;
+}
+
+export interface LaneGuidanceResult {
+  aimX: number;
+  aimZ: number;
+  progressT: number;
+  remainingDist: number;
+  laneOffset: number;
+  dirLanes: number;
+  corridor: LaneCorridorContext;
 }
 
 export interface CrimeSpot {
@@ -339,8 +662,10 @@ export class TownRoadGraph {
           gx: -1,
           gz: -1,
           x: def.x,
+          y: def.y ?? this.roadSurfaceY,
           z: def.z,
           neighbors: [],
+          connectedIds: [],
           nodeType: def.nodeType ?? 'junction',
           hasCrosswalk: def.hasCrosswalk === true,
           priority: def.priority ?? 'none',
@@ -356,8 +681,12 @@ export class TownRoadGraph {
         if (seen.has(key)) continue;
         seen.add(key);
 
+        const oneWay = e.oneWay === true;
         if (!aNode.neighbors.includes(bNode.id)) aNode.neighbors.push(bNode.id);
-        if (!bNode.neighbors.includes(aNode.id)) bNode.neighbors.push(aNode.id);
+        if (!oneWay && !bNode.neighbors.includes(aNode.id)) bNode.neighbors.push(aNode.id);
+
+        if (!aNode.connectedIds.includes(bNode.id)) aNode.connectedIds.push(bNode.id);
+        if (!bNode.connectedIds.includes(aNode.id)) bNode.connectedIds.push(aNode.id);
 
         const dx = bNode.x - aNode.x;
         const dz = bNode.z - aNode.z;
@@ -366,6 +695,14 @@ export class TownRoadGraph {
         const len = hasCtrl
           ? computeBezierArcLength(aNode.x, aNode.z, bNode.x, bNode.z, e.ctrlX!, e.ctrlZ!)
           : straightLen;
+        const width = e.roadWidth ?? this.roadWidth;
+        const lanesFwd = Math.max(1, e.lanesForward ?? (width >= 16 ? 2 : 1));
+        const lanesBwd = oneWay ? 0 : Math.max(1, e.lanesBackward ?? (width >= 16 ? 2 : 1));
+        const isBridge =
+          e.isBridge === true ||
+          Math.abs(aNode.y - this.roadSurfaceY) > 0.35 ||
+          Math.abs(bNode.y - this.roadSurfaceY) > 0.35;
+
         const edgeObj: RoadEdge = {
           a: aNode.id,
           b: bNode.id,
@@ -374,6 +711,12 @@ export class TownRoadGraph {
           length: len,
           ctrlX: e.ctrlX,
           ctrlZ: e.ctrlZ,
+          roadWidth: width,
+          lanesForward: lanesFwd,
+          lanesBackward: lanesBwd,
+          oneWay,
+          isBridge,
+          bridgeStyle: e.bridgeStyle,
         };
         this.edges.push(edgeObj);
         this.edgeLookup.set(key, edgeObj);
@@ -382,7 +725,7 @@ export class TownRoadGraph {
       for (const node of this.nodes) {
         const def = defById.get(node.id);
         if (def && !def.nodeType) {
-          node.nodeType = node.neighbors.length <= 2 ? 'join' : 'junction';
+          node.nodeType = node.connectedIds.length <= 2 ? 'join' : 'junction';
         }
       }
       return;
@@ -417,8 +760,10 @@ export class TownRoadGraph {
           gx,
           gz,
           x: coords[gx],
+          y: this.roadSurfaceY,
           z: coords[gz],
           neighbors: [],
+          connectedIds: [],
           nodeType: 'junction',
           hasCrosswalk: false,
           priority: 'none',
@@ -439,6 +784,7 @@ export class TownRoadGraph {
         const nid = this.gridToNode.get(`${node.gx + dx},${node.gz + dz}`);
         if (nid !== undefined) {
           node.neighbors.push(nid);
+          node.connectedIds.push(nid);
           const key = node.id < nid ? `${node.id}:${nid}` : `${nid}:${node.id}`;
           if (!seen.has(key)) {
             seen.add(key);
@@ -452,6 +798,11 @@ export class TownRoadGraph {
               dirX: ex / len,
               dirZ: ez / len,
               length: len,
+              roadWidth: this.roadWidth,
+              lanesForward: 1,
+              lanesBackward: 1,
+              oneWay: false,
+              isBridge: false,
             };
             this.edges.push(edgeObj);
             this.edgeLookup.set(key, edgeObj);
@@ -467,12 +818,160 @@ export class TownRoadGraph {
     return this.edgeLookup.get(key);
   }
 
+  public getEdgeLaneInfo(
+    fromId: number,
+    toId: number,
+    laneIndex = 0,
+  ): EdgeLaneInfo {
+    const edge = this.getEdge(fromId, toId);
+    if (!edge) {
+      const usableHalf = Math.max(3.2, this.roadWidth * 0.44);
+      return {
+        dirLanes: 1,
+        clampedLane: 0,
+        laneOffset: this.laneOffset,
+        laneWidth: usableHalf,
+        minRoadLat: 0.25,
+        maxRoadLat: usableHalf,
+        oneWay: false,
+        usableHalf,
+      };
+    }
+
+    const usableHalf = Math.max(2.6, edge.roadWidth * 0.44);
+    if (edge.oneWay) {
+      const dirLanes = Math.max(1, edge.lanesForward);
+      if (dirLanes <= 1) {
+        return {
+          dirLanes: 1,
+          clampedLane: 0,
+          laneOffset: 0,
+          laneWidth: usableHalf * 2,
+          minRoadLat: -usableHalf,
+          maxRoadLat: usableHalf,
+          oneWay: true,
+          usableHalf,
+        };
+      }
+      const laneW = (usableHalf * 2) / dirLanes;
+      const clampedLane = ((Math.floor(laneIndex) % dirLanes) + dirLanes) % dirLanes;
+      return {
+        dirLanes,
+        clampedLane,
+        laneOffset: -usableHalf + laneW * (clampedLane + 0.5),
+        laneWidth: laneW,
+        minRoadLat: -usableHalf,
+        maxRoadLat: usableHalf,
+        oneWay: true,
+        usableHalf,
+      };
+    }
+
+    const dirLanes = Math.max(
+      1,
+      fromId === edge.a ? edge.lanesForward : edge.lanesBackward,
+    );
+    if (dirLanes === 1) {
+      const base = Math.max(2.55, edge.roadWidth * 0.25);
+      return {
+        dirLanes: 1,
+        clampedLane: 0,
+        laneOffset: base,
+        laneWidth: usableHalf - 0.25,
+        minRoadLat: 0.25,
+        maxRoadLat: usableHalf,
+        oneWay: false,
+        usableHalf,
+      };
+    }
+
+    const centerBuffer = 0.28;
+    const laneW = (usableHalf - centerBuffer) / dirLanes;
+    const clampedLane = ((Math.floor(laneIndex) % dirLanes) + dirLanes) % dirLanes;
+    return {
+      dirLanes,
+      clampedLane,
+      laneOffset: centerBuffer + (clampedLane + 0.5) * laneW,
+      laneWidth: laneW,
+      minRoadLat: centerBuffer,
+      maxRoadLat: usableHalf,
+      oneWay: false,
+      usableHalf,
+    };
+  }
+
+  public getEdgeLaneOffset(
+    fromId: number,
+    toId: number,
+    _aggressive = false,
+    laneIndex = 0,
+  ): number {
+    return this.getEdgeLaneInfo(fromId, toId, laneIndex).laneOffset;
+  }
+
+  public computeLaneFollowGuidance(
+    px: number,
+    pz: number,
+    fromNode: RoadNode,
+    toNode: RoadNode,
+    laneIndex: number,
+    lookaheadDist: number,
+    extraLatOffset = 0,
+    canCrossCenterline = false,
+  ): LaneGuidanceResult {
+    const edge = this.getEdge(fromNode.id, toNode.id);
+    const edgeLen = edge?.length ?? (Math.hypot(toNode.x - fromNode.x, toNode.z - fromNode.z) || 1);
+    const prog = this.findDirectedEdgeProgress(px, pz, fromNode, toNode);
+    const roadRightX = -prog.tz;
+    const roadRightZ = prog.tx;
+    const carCenterLat = (px - prog.projX) * roadRightX + (pz - prog.projZ) * roadRightZ;
+
+    const info = this.getEdgeLaneInfo(fromNode.id, toNode.id, laneIndex);
+    const targetLat = THREE.MathUtils.clamp(
+      info.laneOffset + extraLatOffset,
+      canCrossCenterline ? -info.usableHalf * 0.88 : info.minRoadLat,
+      info.maxRoadLat,
+    );
+
+    const tAhead = THREE.MathUtils.clamp(
+      prog.t + lookaheadDist / Math.max(4, edgeLen),
+      0,
+      1,
+    );
+    const ahead = this.sampleDirectedEdge(fromNode, toNode, tAhead);
+    const aimX = ahead.x + -ahead.tz * targetLat;
+    const aimZ = ahead.z + ahead.tx * targetLat;
+
+    return {
+      aimX,
+      aimZ,
+      progressT: prog.t,
+      remainingDist: Math.max(0, (1 - prog.t) * edgeLen),
+      laneOffset: info.laneOffset,
+      dirLanes: info.dirLanes,
+      corridor: {
+        roadRightX,
+        roadRightZ,
+        carCenterLat,
+        laneTargetLat: targetLat,
+        minRoadLat: info.minRoadLat,
+        maxRoadLat: info.maxRoadLat,
+        dirLanes: info.dirLanes,
+        laneWidth: info.laneWidth,
+        canCrossCenterline,
+      },
+    };
+  }
+
   public sampleDirectedEdge(
     fromNode: RoadNode,
     toNode: RoadNode,
     t: number,
-  ): { x: number; z: number; tx: number; tz: number; isCurved: boolean } {
+  ): { x: number; y: number; z: number; tx: number; ty: number; tz: number; isCurved: boolean } {
     const edge = this.getEdge(fromNode.id, toNode.id);
+    const tc = THREE.MathUtils.clamp(t, 0, 1);
+    const arcLen = edge?.length ?? (Math.hypot(toNode.x - fromNode.x, toNode.z - fromNode.z) || 1);
+    const elev = sampleEdgeElevation(fromNode.y, toNode.y, tc, arcLen);
     if (edge && edge.ctrlX !== undefined && edge.ctrlZ !== undefined) {
       const sampled = sampleEdgeBezier(
         fromNode.x,
@@ -481,18 +980,19 @@ export class TownRoadGraph {
         toNode.z,
         edge.ctrlX,
         edge.ctrlZ,
-        THREE.MathUtils.clamp(t, 0, 1),
+        tc,
       );
-      return { ...sampled, isCurved: true };
+      return { ...sampled, y: elev.y, ty: elev.ty, isCurved: true };
     }
     const dx = toNode.x - fromNode.x;
     const dz = toNode.z - fromNode.z;
     const len = Math.hypot(dx, dz) || 1;
-    const tc = THREE.MathUtils.clamp(t, 0, 1);
     return {
       x: THREE.MathUtils.lerp(fromNode.x, toNode.x, tc),
+      y: elev.y,
       z: THREE.MathUtils.lerp(fromNode.z, toNode.z, tc),
       tx: dx / len,
+      ty: elev.ty,
       tz: dz / len,
       isCurved: false,
     };
@@ -503,7 +1003,7 @@ export class TownRoadGraph {
     pz: number,
     fromNode: RoadNode,
     toNode: RoadNode,
-  ): { t: number; projX: number; projZ: number; tx: number; tz: number; isCurved: boolean } {
+  ): { t: number; projX: number; projY: number; projZ: number; tx: number; ty: number; tz: number; isCurved: boolean } {
     const edge = this.getEdge(fromNode.id, toNode.id);
     const ctrlX = edge?.ctrlX;
     const ctrlZ = edge?.ctrlZ;
@@ -512,8 +1012,10 @@ export class TownRoadGraph {
     return {
       t: proj.t,
       projX: proj.projX,
+      projY: sampled.y,
       projZ: proj.projZ,
       tx: sampled.tx,
+      ty: sampled.ty,
       tz: sampled.tz,
       isCurved: sampled.isCurved,
     };
@@ -533,7 +1035,7 @@ export class TownRoadGraph {
   public findStationExitNodeIds(): { primary: number; secondary: number } {
     if (this.nodes.length === 0) return { primary: 0, secondary: 0 };
     const [ex, ez] = this.stationExitPoint;
-    const nearest = this.findNearestNode(ex, ez);
+    const nearest = this.findNearestNode(ex, ez, this.roadSurfaceY);
     if (nearest.neighbors.length === 0) {
       return { primary: nearest.id, secondary: nearest.id };
     }
@@ -551,15 +1053,16 @@ export class TownRoadGraph {
     return { primary: nearest.id, secondary: bestSec };
   }
 
-  public findNearestNode(x: number, z: number): RoadNode {
+  public findNearestNode(x: number, z: number, hintY?: number): RoadNode {
     let best = this.nodes[0];
-    let bestDist = Infinity;
+    let bestScore = Infinity;
     for (const node of this.nodes) {
       const dx = node.x - x;
       const dz = node.z - z;
-      const d = dx * dx + dz * dz;
-      if (d < bestDist) {
-        bestDist = d;
+      const dyPenalty = hintY !== undefined ? Math.abs(node.y - hintY) * 14 : 0;
+      const d = dx * dx + dz * dz + dyPenalty * dyPenalty;
+      if (d < bestScore) {
+        bestScore = d;
         best = node;
       }
     }
@@ -570,35 +1073,45 @@ export class TownRoadGraph {
     x: number,
     z: number,
     staticBvh?: StaticObstacleBVH,
+    hintY?: number,
   ): {
     point: THREE.Vector3;
     nearestNode: RoadNode;
   } {
     const roadY = this.roadSurfaceY;
-    const candidates: THREE.Vector3[] = [];
+    const candidates: Array<{ pt: THREE.Vector3; node: RoadNode }> = [];
 
     for (const e of this.edges) {
       const a = this.getNodeById(e.a);
       const b = this.getNodeById(e.b);
       if (!a || !b) continue;
       const proj = distToEdge2D(x, z, a.x, a.z, b.x, b.z, e.ctrlX, e.ctrlZ);
-      candidates.push(new THREE.Vector3(proj.projX, roadY, proj.projZ));
+      const ey = sampleEdgeElevation(a.y, b.y, proj.t, e.length).y;
+      if (hintY === undefined && ey > roadY + 1.4) continue;
+      const endNode = proj.t < 0.5 ? a : b;
+      candidates.push({
+        pt: new THREE.Vector3(proj.projX, ey, proj.projZ),
+        node: endNode,
+      });
     }
     for (const n of this.nodes) {
-      candidates.push(new THREE.Vector3(n.x, roadY, n.z));
+      if (hintY === undefined && n.y > roadY + 1.4) continue;
+      candidates.push({ pt: new THREE.Vector3(n.x, n.y, n.z), node: n });
     }
 
     if (candidates.length === 0) {
       const pt = new THREE.Vector3(x, roadY, z);
       return {
         point: pt,
-        nearestNode: {
+        nearestNode: this.nodes[0] ?? {
           id: 0,
           gx: 0,
           gz: 0,
           x,
+          y: roadY,
           z,
           neighbors: [],
+          connectedIds: [],
           nodeType: 'junction',
           hasCrosswalk: false,
           priority: 'none',
@@ -606,24 +1119,41 @@ export class TownRoadGraph {
       };
     }
 
-    candidates.sort((a, b) => {
-      const da = (a.x - x) * (a.x - x) + (a.z - z) * (a.z - z);
-      const db = (b.x - x) * (b.x - x) + (b.z - z) * (b.z - z);
+    candidates.sort((c1, c2) => {
+      const yPen1 = hintY !== undefined ? ((c1.pt.y - hintY) * 6) ** 2 : 0;
+      const yPen2 = hintY !== undefined ? ((c2.pt.y - hintY) * 6) ** 2 : 0;
+      const da = (c1.pt.x - x) ** 2 + (c1.pt.z - z) ** 2 + yPen1;
+      const db = (c2.pt.x - x) ** 2 + (c2.pt.z - z) ** 2 + yPen2;
       return da - db;
     });
 
     let chosen = candidates[0];
     if (staticBvh) {
+      let foundSweep = false;
       for (const c of candidates) {
-        if (staticBvh.raycastSegment(x, z, c.x, c.z).clear) {
+        const len = Math.hypot(c.pt.x - x, c.pt.z - z);
+        if (
+          len < 0.2 ||
+          staticBvh.sweepCorridor(x, z, (c.pt.x - x) / len, (c.pt.z - z) / len, len, 1.35).clear
+        ) {
           chosen = c;
+          foundSweep = true;
           break;
         }
       }
-      if (!staticBvh.raycastSegment(x, z, chosen.x, chosen.z).clear) {
+      if (!foundSweep) {
+        for (const c of candidates) {
+          if (staticBvh.raycastSegment(x, z, c.pt.x, c.pt.z).clear) {
+            chosen = c;
+            foundSweep = true;
+            break;
+          }
+        }
+      }
+      if (!foundSweep) {
         for (const node of this.nodes) {
           if (staticBvh.raycastSegment(x, z, node.x, node.z).clear) {
-            chosen = new THREE.Vector3(node.x, roadY, node.z);
+            chosen = { pt: new THREE.Vector3(node.x, node.y, node.z), node };
             break;
           }
         }
@@ -631,8 +1161,8 @@ export class TownRoadGraph {
     }
 
     return {
-      point: chosen,
-      nearestNode: this.findNearestNode(chosen.x, chosen.z),
+      point: chosen.pt,
+      nearestNode: chosen.node,
     };
   }
 
@@ -655,16 +1185,22 @@ export class TownRoadGraph {
     return Array.from(visited);
   }
 
-  public findNearestReachableNode(x: number, z: number, fromStartId: number): RoadNode | undefined {
+  public findNearestReachableNode(
+    x: number,
+    z: number,
+    fromStartId: number,
+    hintY?: number,
+  ): RoadNode | undefined {
     const reachable = this.getReachableNodeIds(fromStartId);
     let best: RoadNode | undefined;
-    let bestDistSq = Infinity;
+    let bestScore = Infinity;
     for (const id of reachable) {
       const node = this.getNodeById(id);
       if (!node) continue;
-      const d = (node.x - x) ** 2 + (node.z - z) ** 2;
-      if (d < bestDistSq) {
-        bestDistSq = d;
+      const yPen = hintY !== undefined ? ((node.y - hintY) * 8) ** 2 : 0;
+      const d = (node.x - x) ** 2 + (node.z - z) ** 2 + yPen;
+      if (d < bestScore) {
+        bestScore = d;
         best = node;
       }
     }
@@ -729,7 +1265,7 @@ export class TownRoadGraph {
     const a = this.getNodeById(aId);
     const b = this.getNodeById(bId);
     if (!a || !b) return 0;
-    return Math.hypot(a.x - b.x, a.z - b.z);
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   }
 
   private pathDistance(nodes: RoadNode[]): number {
@@ -747,20 +1283,26 @@ export class TownRoadGraph {
     nodeBId: number,
     finalSpot: THREE.Vector3,
     aggressive = false,
+    laneIndex = 0,
   ): THREE.Vector3[] {
     const nodeA = this.getNodeById(nodeAId) ?? this.nodes[0];
     const nodeB = this.getNodeById(nodeBId) ?? nodeA;
     if (!nodeA || !nodeB) return [finalSpot.clone()];
 
-    let pathA = this.findNodePath(startNodeId, nodeA.id);
-    let pathB =
+    const pathA = this.findNodePath(startNodeId, nodeA.id);
+    const pathB =
       nodeB.id !== nodeA.id ? this.findNodePath(startNodeId, nodeB.id) : pathA;
 
     if (pathA.length === 0 && pathB.length === 0) {
-      const nearestReachable = this.findNearestReachableNode(finalSpot.x, finalSpot.z, startNodeId);
+      const nearestReachable = this.findNearestReachableNode(
+        finalSpot.x,
+        finalSpot.z,
+        startNodeId,
+        finalSpot.y,
+      );
       if (!nearestReachable) return [finalSpot.clone()];
       const fallbackPath = this.findNodePath(startNodeId, nearestReachable.id);
-      return this.buildLaneWaypoints(fallbackPath, finalSpot, aggressive);
+      return this.buildLaneWaypoints(fallbackPath, finalSpot, aggressive, laneIndex);
     }
 
     const costA =
@@ -784,12 +1326,11 @@ export class TownRoadGraph {
       chosenPath = chosenPath.slice(0, chosenPath.length - 1);
     }
 
-    const wps = this.buildLaneWaypoints(chosenPath, undefined, aggressive);
-    const roadY = this.roadSurfaceY;
+    const wps = this.buildLaneWaypoints(chosenPath, undefined, aggressive, laneIndex);
     const approachNode = chosenPath[chosenPath.length - 1] ?? entryNode;
     const targetEnd = approachNode.id === nodeA.id ? nodeB : nodeA;
     const edge = this.getEdge(approachNode.id, targetEnd.id);
-    const offset = aggressive ? this.laneOffset * 0.72 : this.laneOffset;
+    const offset = this.getEdgeLaneOffset(approachNode.id, targetEnd.id, aggressive, laneIndex);
 
     if (edge && edge.ctrlX !== undefined && edge.ctrlZ !== undefined) {
       const proj = distToEdge2D(
@@ -805,18 +1346,10 @@ export class TownRoadGraph {
       const steps = Math.max(2, Math.round(proj.t * 6));
       for (let s = 1; s <= steps; s++) {
         const ts = (proj.t * s) / steps;
-        const p = sampleEdgeBezier(
-          approachNode.x,
-          approachNode.z,
-          targetEnd.x,
-          targetEnd.z,
-          edge.ctrlX,
-          edge.ctrlZ,
-          ts,
-        );
+        const p = this.sampleDirectedEdge(approachNode, targetEnd, ts);
         const rx = -p.tz * offset;
         const rz = p.tx * offset;
-        wps.push(new THREE.Vector3(p.x + rx, roadY, p.z + rz));
+        wps.push(new THREE.Vector3(p.x + rx, p.y, p.z + rz));
       }
     } else {
       const segDx = targetEnd.x - approachNode.x;
@@ -833,19 +1366,28 @@ export class TownRoadGraph {
           0,
           segLen,
         );
-        if (proj > 10) {
-          wps.push(
-            new THREE.Vector3(
-              approachNode.x + ux * 8.0 + rx,
-              roadY,
-              approachNode.z + uz * 8.0 + rz,
-            ),
-          );
+        if (proj > 12) {
+          const stepDist = Math.min(proj - 4, 16);
+          const count = Math.max(1, Math.floor(proj / stepDist));
+          for (let k = 1; k <= count; k++) {
+            const along = Math.min(proj, (proj * k) / (count + 0.25));
+            const tMid = along / segLen;
+            const midY = sampleEdgeElevation(approachNode.y, targetEnd.y, tMid, segLen).y;
+            wps.push(
+              new THREE.Vector3(
+                approachNode.x + ux * along + rx,
+                midY,
+                approachNode.z + uz * along + rz,
+              ),
+            );
+          }
         }
+        const tProj = proj / segLen;
+        const endY = sampleEdgeElevation(approachNode.y, targetEnd.y, tProj, segLen).y;
         wps.push(
           new THREE.Vector3(
             approachNode.x + ux * proj + rx,
-            roadY,
+            endY,
             approachNode.z + uz * proj + rz,
           ),
         );
@@ -860,36 +1402,60 @@ export class TownRoadGraph {
     nodePath: RoadNode[],
     finalSpot?: THREE.Vector3,
     aggressive = false,
+    laneIndex = 0,
   ): THREE.Vector3[] {
     if (nodePath.length === 0) return [];
-    const roadY = this.roadSurfaceY;
     if (nodePath.length === 1) {
-      const res = [new THREE.Vector3(nodePath[0].x, roadY, nodePath[0].z)];
+      const res = [new THREE.Vector3(nodePath[0].x, nodePath[0].y, nodePath[0].z)];
       if (finalSpot) res.push(finalSpot.clone());
       return res;
     }
 
-    const offset = aggressive ? this.laneOffset * 0.72 : this.laneOffset;
     const waypoints: THREE.Vector3[] = [];
 
     for (let i = 0; i < nodePath.length - 1; i++) {
       const a = nodePath[i];
       const b = nodePath[i + 1];
       const edge = this.getEdge(a.id, b.id);
+      const offset = this.getEdgeLaneOffset(a.id, b.id, aggressive, laneIndex);
+      const isSlope = Math.abs(b.y - a.y) > 0.35;
 
+      let exitX = b.x;
+      let exitZ = b.z;
       let exitRx = 0;
       let exitRz = 0;
+      let exitTx = 0;
+      let exitTz = 1;
 
       if (edge && edge.ctrlX !== undefined && edge.ctrlZ !== undefined) {
         const subCount = 6;
         for (let s = 1; s < subCount; s++) {
           const t = THREE.MathUtils.lerp(0.1, 0.9, (s - 1) / (subCount - 2));
-          const p = sampleEdgeBezier(a.x, a.z, b.x, b.z, edge.ctrlX, edge.ctrlZ, t);
+          const p = this.sampleDirectedEdge(a, b, t);
           const rx = -p.tz * offset;
           const rz = p.tx * offset;
-          waypoints.push(new THREE.Vector3(p.x + rx, roadY, p.z + rz));
+          waypoints.push(new THREE.Vector3(p.x + rx, p.y, p.z + rz));
+          exitX = p.x + rx;
+          exitZ = p.z + rz;
           exitRx = rx;
           exitRz = rz;
+          exitTx = p.tx;
+          exitTz = p.tz;
+        }
+      } else if (isSlope) {
+        const subCount = 5;
+        for (let s = 1; s < subCount; s++) {
+          const t = THREE.MathUtils.lerp(0.14, 0.86, (s - 1) / (subCount - 2));
+          const p = this.sampleDirectedEdge(a, b, t);
+          const rx = -p.tz * offset;
+          const rz = p.tx * offset;
+          waypoints.push(new THREE.Vector3(p.x + rx, p.y, p.z + rz));
+          exitX = p.x + rx;
+          exitZ = p.z + rz;
+          exitRx = rx;
+          exitRz = rz;
+          exitTx = p.tx;
+          exitTz = p.tz;
         }
       } else {
         const dx = b.x - a.x;
@@ -899,27 +1465,58 @@ export class TownRoadGraph {
         const uz = dz / len;
         const rx = -uz * offset;
         const rz = ux * offset;
-        const trim = Math.min(10.2, len * 0.28);
+        const edgeW = edge?.roadWidth ?? this.roadWidth;
+        const trim = Math.min(Math.max(8.5, edgeW * 0.62), len * 0.28);
+        const yEntry = THREE.MathUtils.lerp(a.y, b.y, trim / len);
+        const yExit = THREE.MathUtils.lerp(a.y, b.y, 1 - trim / len);
 
-        waypoints.push(new THREE.Vector3(a.x + ux * trim + rx, roadY, a.z + uz * trim + rz));
-        waypoints.push(new THREE.Vector3(b.x - ux * trim + rx, roadY, b.z - uz * trim + rz));
+        const entryPt = new THREE.Vector3(a.x + ux * trim + rx, yEntry, a.z + uz * trim + rz);
+        const preTurnPt = new THREE.Vector3(b.x - ux * trim + rx, yExit, b.z - uz * trim + rz);
+        waypoints.push(entryPt);
+        if (len > 42) {
+          const midPt = new THREE.Vector3(
+            a.x + dx * 0.5 + rx,
+            (a.y + b.y) * 0.5,
+            a.z + dz * 0.5 + rz,
+          );
+          waypoints.push(midPt);
+        }
+        waypoints.push(preTurnPt);
+        exitX = preTurnPt.x;
+        exitZ = preTurnPt.z;
         exitRx = rx;
         exitRz = rz;
+        exitTx = ux;
+        exitTz = uz;
       }
 
       if (i < nodePath.length - 2) {
         const c = nodePath[i + 2];
+        const nextEdge = this.getEdge(b.id, c.id);
+        const nextOffset = this.getEdgeLaneOffset(b.id, c.id, aggressive, laneIndex);
         const nextSample = this.sampleDirectedEdge(b, c, 0.05);
-        const nrx = -nextSample.tz * offset;
-        const nrz = nextSample.tx * offset;
-        if (b.nodeType === 'join') {
+        const nrx = -nextSample.tz * nextOffset;
+        const nrz = nextSample.tx * nextOffset;
+        const turnDot = exitTx * nextSample.tx + exitTz * nextSample.tz;
+
+        if (b.nodeType === 'join' || turnDot > 0.94) {
           const avgRx = (exitRx + nrx) * 0.5;
           const avgRz = (exitRz + nrz) * 0.5;
-          waypoints.push(new THREE.Vector3(b.x + avgRx, roadY, b.z + avgRz));
+          waypoints.push(new THREE.Vector3(b.x + avgRx, b.y, b.z + avgRz));
         } else {
-          waypoints.push(
-            new THREE.Vector3(b.x + (exitRx + nrx) * 0.44, roadY, b.z + (exitRz + nrz) * 0.44),
-          );
+          const nextEdgeLen = nextEdge?.length ?? (Math.hypot(c.x - b.x, c.z - b.z) || 1);
+          const nextTrim = Math.min(Math.max(8.5, (nextEdge?.roadWidth ?? this.roadWidth) * 0.62), nextEdgeLen * 0.28);
+          const nextAfter = this.sampleDirectedEdge(b, c, nextTrim / nextEdgeLen);
+          const nextStartX = nextAfter.x - nextAfter.tz * nextOffset;
+          const nextStartZ = nextAfter.z + nextAfter.tx * nextOffset;
+          const apexX = b.x + (exitRx + nrx) * 0.52;
+          const apexZ = b.z + (exitRz + nrz) * 0.52;
+          for (const tArc of [0.34, 0.68]) {
+            const mt = 1 - tArc;
+            const ax = mt * mt * exitX + 2 * mt * tArc * apexX + tArc * tArc * nextStartX;
+            const az = mt * mt * exitZ + 2 * mt * tArc * apexZ + tArc * tArc * nextStartZ;
+            waypoints.push(new THREE.Vector3(ax, b.y, az));
+          }
         }
       }
     }
@@ -931,7 +1528,7 @@ export class TownRoadGraph {
         const dx = Math.abs(finalSpot.x - last.x);
         const dz = Math.abs(finalSpot.z - last.z);
         if (dx > 6.5 && dz > 6.5) {
-          waypoints.push(new THREE.Vector3(finalNode.x, roadY, finalNode.z));
+          waypoints.push(new THREE.Vector3(finalNode.x, finalNode.y, finalNode.z));
         }
       }
       waypoints.push(finalSpot.clone());
@@ -945,10 +1542,16 @@ export class TownRoadGraph {
 
     for (let idx = 0; idx < this.edges.length; idx++) {
       const e = this.edges[idx];
-      if (e.length < 20) continue;
+      if (e.length < 20 || e.isBridge) continue;
       const nodeA = this.getNodeById(e.a);
       const nodeB = this.getNodeById(e.b);
       if (!nodeA || !nodeB) continue;
+      if (
+        Math.abs(nodeA.y - this.roadSurfaceY) > 0.6 ||
+        Math.abs(nodeB.y - this.roadSurfaceY) > 0.6
+      ) {
+        continue;
+      }
 
       const t = 0.25 + rng() * 0.5;
       const sampled = this.sampleDirectedEdge(nodeA, nodeB, t);
@@ -958,8 +1561,9 @@ export class TownRoadGraph {
 
       const perpX = -sampled.tz;
       const perpZ = sampled.tx;
-      const crimeX = baseX + perpX * side * (this.roadWidth * 0.5 + 2.4);
-      const crimeZ = baseZ + perpZ * side * (this.roadWidth * 0.5 + 2.4);
+      const halfW = e.roadWidth * 0.5;
+      const crimeX = baseX + perpX * side * (halfW + 2.4);
+      const crimeZ = baseZ + perpZ * side * (halfW + 2.4);
 
       const nearApron = this.stationZones.some(
         (z) =>
@@ -968,10 +1572,11 @@ export class TownRoadGraph {
       );
       if (nearApron) continue;
 
+      const laneOff = this.getEdgeLaneOffset(nodeA.id, nodeB.id, false);
       const roadPullOverPos = new THREE.Vector3(
-        baseX + perpX * side * (this.laneOffset + 1.0),
-        this.roadSurfaceY,
-        baseZ + perpZ * side * (this.laneOffset + 1.0),
+        baseX + perpX * side * (laneOff + 0.85),
+        sampled.y,
+        baseZ + perpZ * side * (laneOff + 0.85),
       );
       const dirSign = side > 0 ? 1 : -1;
       const roadPullOverYaw = Math.atan2(sampled.tx * dirSign, sampled.tz * dirSign);
@@ -989,7 +1594,7 @@ export class TownRoadGraph {
     }
 
     if (candidates.length === 0) {
-      const fallback = this.nodes[0] ?? { id: 0, x: 0, z: 0 };
+      const fallback = this.nodes[0] ?? { id: 0, x: 0, y: this.roadSurfaceY, z: 0 };
       return {
         x: fallback.x + 8,
         z: fallback.z + 8,
@@ -997,7 +1602,7 @@ export class TownRoadGraph {
         nearestNodeId: fallback.id,
         segmentNodeA: fallback.id,
         segmentNodeB: fallback.id,
-        roadPullOverPos: new THREE.Vector3(fallback.x, this.roadSurfaceY, fallback.z),
+        roadPullOverPos: new THREE.Vector3(fallback.x, fallback.y, fallback.z),
         roadPullOverYaw: 0,
       };
     }
@@ -1005,3 +1610,4 @@ export class TownRoadGraph {
     return candidates[Math.floor(rng() * candidates.length)];
   }
 }
+

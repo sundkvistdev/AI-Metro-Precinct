@@ -427,6 +427,7 @@ export class StaticObstacleBVH {
     dirZ: number,
     length: number,
     halfWidth: number,
+    propExtraMargin = 0,
   ): SweepCorridorResult {
     const out: SweepCorridorResult = { clear: true, t: 1, hitLat: 0 };
     if (this.nodes.length === 0 || length <= 1e-4) return out;
@@ -437,10 +438,11 @@ export class StaticObstacleBVH {
     const rx = fz;
     const rz = -fx;
 
+    const queryPad = propExtraMargin > 0 ? propExtraMargin : 0;
     const x1 = x0 + fx * length;
     const z1 = z0 + fz * length;
-    const wx = Math.abs(rx) * halfWidth;
-    const wz = Math.abs(rz) * halfWidth;
+    const wx = Math.abs(rx) * (halfWidth + queryPad) + queryPad;
+    const wz = Math.abs(rz) * (halfWidth + queryPad) + queryPad;
     const qMinX = Math.min(x0, x1) - wx;
     const qMaxX = Math.max(x0, x1) + wx;
     const qMinZ = Math.min(z0, z1) - wz;
@@ -464,14 +466,20 @@ export class StaticObstacleBVH {
         for (let i = n.start; i < n.start + n.count; i++) {
           const b = this.items[i];
           if (b.disabled) continue;
-          if (qMaxX < b.minX || qMinX > b.maxX || qMaxZ < b.minZ || qMinZ > b.maxZ) {
+          const extra = b.kind === 'prop' ? queryPad : 0;
+          if (
+            qMaxX < b.minX - extra ||
+            qMinX > b.maxX + extra ||
+            qMaxZ < b.minZ - extra ||
+            qMinZ > b.maxZ + extra
+          ) {
             continue;
           }
 
           const bx = b.cx ?? (b.minX + b.maxX) * 0.5;
           const bz = b.cz ?? (b.minZ + b.maxZ) * 0.5;
-          const bHalfW = b.halfW ?? (b.maxX - b.minX) * 0.5;
-          const bHalfD = b.halfD ?? (b.maxZ - b.minZ) * 0.5;
+          const bHalfW = (b.halfW ?? (b.maxX - b.minX) * 0.5) + extra;
+          const bHalfD = (b.halfD ?? (b.maxZ - b.minZ) * 0.5) + extra;
           const rot = b.rotationY ?? 0;
 
           let extF: number;

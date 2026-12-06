@@ -15,8 +15,10 @@ import { StaticObstacleBVH, computeVehicleOBB } from './bvh';
 import { CombatSystem } from './combatSystem';
 import {
   AvoidanceVehicleProxy,
+  ImpatienceReverseState,
   computeAvoidanceSteerAndSpeed,
   computePurePursuitLookahead,
+  computeUpcomingCornerSpeedCap,
   updateImpatienceAndReverse,
 } from './drivingAvoidance';
 import {
@@ -35,6 +37,7 @@ import {
 } from './humanoidAnim';
 import { lightbarModeToAssetId, updateLightbarVisuals } from './lightbarSystem';
 import {
+  RoadNode,
   getSurfaceHeight,
   pruneLeadingWaypoints,
   TownRoadGraph,
@@ -94,6 +97,104 @@ export function resetOfficerPose(off: OfficerActor, yaw: number): void {
   off.rig.root.rotation.set(0, yaw, 0);
   stepHumanoidAnim(off.rig, off.anim, 'idle', { snap: true, dt: 0 });
   if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
+}
+
+function getUnitWheelbase(vehicleKind: string): number {
+  if (vehicleKind === 'apc') return 3.2;
+  if (vehicleKind === 'van') return 3.05;
+  return 2.86;
+}
+
+function areNodePathsEqual(a: number[] | undefined, b: number[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function buildSegmentTargetRoute(
+  roadGraph: TownRoadGraph,
+  startNodeId: number,
+  nodeAId: number,
+  nodeBId: number,
+  finalSpot: THREE.Vector3,
+  aggressive: boolean,
+  laneIndex: number,
+): { waypoints: THREE.Vector3[]; routeNodeIds: number[] } {
+  const nodeA = roadGraph.getNodeById(nodeAId);
+  const nodeB = roadGraph.getNodeById(nodeBId);
+  if (!nodeA || !nodeB || nodeA.id === nodeB.id) {
+    let path = roadGraph.findNodePath(startNodeId, nodeA?.id ?? startNodeId);
+    if (path.length === 0) {
+      const reach = roadGraph.findNearestReachableNode(finalSpot.x, finalSpot.z, startNodeId, finalSpot.y);
+      if (reach) path = roadGraph.findNodePath(startNodeId, reach.id);
+    }
+    return {
+      waypoints: roadGraph.buildLaneWaypoints(path, finalSpot, aggressive, laneIndex),
+      routeNodeIds: path.map((n) => n.id),
+    };
+  }
+
+  const waypoints = roadGraph.buildRouteToSegmentSpot(
+    startNodeId,
+    nodeA.id,
+    nodeB.id,
+    finalSpot,
+    aggressive,
+    laneIndex,
+  );
+  const pathA = roadGraph.findNodePath(startNodeId, nodeA.id);
+  const pathB = roadGraph.findNodePath(startNodeId, nodeB.id);
+  let chosen = pathA;
+  if (pathB.length > 0 && (pathA.length === 0 || pathB.length < pathA.length)) {
+    chosen = pathB;
+  }
+  const routeNodeIds = chosen.map((n) => n.id);
+  const lastId = routeNodeIds[routeNodeIds.length - 1];
+  const otherId = lastId === nodeA.id ? nodeB.id : nodeA.id;
+  if (routeNodeIds.length >= 2 && routeNodeIds[routeNodeIds.length - 2] === otherId) {
+    // Path already ends arriving along otherId -> lastId
+  } else if (otherId !== lastId) {
+    routeNodeIds.push(otherId);
+  }
+  return { waypoints, routeNodeIds };
+}
+
+function resolveActiveRoadSegment(
+  pos: THREE.Vector3,
+  yaw: number,
+  routeNodeIds: number[] | undefined,
+  roadGraph: TownRoadGraph,
+): { fromNode: RoadNode; toNode: RoadNode } | null {
+  if (!routeNodeIds || routeNodeIds.length < 2) return null;
+  const fwdX = Math.sin(yaw);
+  const fwdZ = Math.cos(yaw);
+  let bestFrom: RoadNode | null = null;
+  let bestTo: RoadNode | null = null;
+  let bestScore = Infinity;
+
+  for (let i = 0; i < routeNodeIds.length - 1; i++) {
+    const a = roadGraph.getNodeById(routeNodeIds[i]);
+    const b = roadGraph.getNodeById(routeNodeIds[i + 1]);
+    if (!a || !b || a.id === b.id) continue;
+    const edge = roadGraph.getEdge(a.id, b.id);
+    if (!edge) continue;
+    const prog = roadGraph.findDirectedEdgeProgress(pos.x, pos.z, a, b);
+    if (prog.t < -0.15 || prog.t > 1.05) continue;
+    const perpDist = Math.hypot(pos.x - prog.projX, pos.z - prog.projZ);
+    if (perpDist > edge.roadWidth * 0.58 + 3.2) continue;
+    const align = prog.tx * fwdX + prog.tz * fwdZ;
+    if (align < -0.25) continue;
+    const score = perpDist + (align < 0.35 ? 2.5 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestFrom = a;
+      bestTo = b;
+    }
+  }
+
+  return bestFrom && bestTo ? { fromNode: bestFrom, toNode: bestTo } : null;
 }
 
 export function applyOfficerSeatedPose(
@@ -397,6 +498,10 @@ export function spawnPoliceUnits(
       sirensActive: false,
       waypoints: [],
       waypointIndex: 0,
+      routeNodeIds: [],
+      laneIndex: idx % 2,
+      laneLateralPos: undefined,
+      laneChangeCooldown: 0,
       repathTimer: 0,
       avoidanceSteer: 0,
       damageSmokeTimer: 0,
@@ -535,10 +640,13 @@ export function routeUnitToStation(
   unit.status = retreatMode ? UnitStatus.Retreating : UnitStatus.Returning;
   unit.activeGoal = retreatMode ? 'RETREAT_TO_STATION' : 'RETURN_TO_STATION';
   unit.goalReason = retreatMode ? 'Tactical retreat to precinct' : 'Returning to precinct bay';
-  unit.avoidanceSteer = 0;
+  unit.avoidanceSteer *= 0.4;
   unit.stuckTimer = 0;
   unit.reverseTimer = 0;
   unit.stallCount = 0;
+  unit.reverseElapsed = 0;
+  unit.reverseProgressTimer = 0;
+  unit.postReverseTimer = 0;
 
   if (!bay) return;
 
@@ -563,6 +671,7 @@ export function routeUnitToStation(
     wps.push(parkSpot);
     unit.waypoints = wps;
     unit.waypointIndex = 0;
+    unit.routeNodeIds = [];
     return;
   }
 
@@ -579,11 +688,13 @@ export function routeUnitToStation(
   }
   const chosenPath =
     pathB.length > 0 && (pathA.length === 0 || pathB.length < pathA.length) ? pathB : pathA;
+  const laneIdx = unit.laneIndex ?? (unit.bayIndex % 2);
+  unit.routeNodeIds = chosenPath.map((n) => n.id);
   const wps: THREE.Vector3[] = [];
   if (unit.pos.distanceToSquared(entry.point) > 9) {
     wps.push(entry.point);
   }
-  wps.push(...roadGraph.buildLaneWaypoints(chosenPath, undefined, retreatMode));
+  wps.push(...roadGraph.buildLaneWaypoints(chosenPath, undefined, retreatMode, laneIdx));
   pruneLeadingWaypoints(unit.pos, unit.yaw, wps, staticBvh);
   wps.push(new THREE.Vector3(exitRoadX - laneOffset, roadSurfaceY, bay.parkPos[2]));
   wps.push(new THREE.Vector3(apronExitX, apronSurfaceY, bay.parkPos[2]));
@@ -815,8 +926,8 @@ export function dispatchNearestUnit(
   best.goalReason = crime.inVehiclePursuit
     ? `Pursuing suspect vehicle (Case #${crime.caseNumber})`
     : `Responding Code ${best.sirensActive ? '3' : '2'} to Case #${crime.caseNumber}`;
-  best.repathTimer = 0.75;
-  best.avoidanceSteer = 0;
+  best.repathTimer = 0.65;
+  best.avoidanceSteer *= 0.4;
   best.stuckTimer = 0;
   best.reverseTimer = 0;
   best.stallCount = 0;
@@ -824,6 +935,8 @@ export function dispatchNearestUnit(
   const bays = map?.stationBays?.length ? map.stationBays : config.vehicles.stationBays;
   const bay = bays[best.bayIndex] ?? bays[0];
   const wps: THREE.Vector3[] = [];
+  const laneIdx = best.laneIndex ?? (best.bayIndex % 2);
+  let routeNodeIds: number[] = [];
   const knownSpot = crime.hasLineOfSight
     ? crime.inVehiclePursuit
       ? crime.vehiclePos
@@ -863,19 +976,38 @@ export function dispatchNearestUnit(
         ? primaryNode.id
         : secondaryNode.id;
     }
-    const roadWps = crime.inVehiclePursuit
-      ? roadGraph.buildLaneWaypoints(
-          roadGraph.findNodePath(startNodeId, targetNodeId),
-          pullSpot,
-          isAggro,
-        )
-      : roadGraph.buildRouteToSegmentSpot(
+    let roadWps: THREE.Vector3[];
+    if (crime.inVehiclePursuit) {
+      if (crime.hasLineOfSight && crime.vehicleNodeId !== crime.vehicleNextNodeId) {
+        const segRoute = buildSegmentTargetRoute(
+          roadGraph,
           startNodeId,
-          crime.segmentNodeA,
-          crime.segmentNodeB,
+          crime.vehicleNodeId,
+          crime.vehicleNextNodeId,
           pullSpot,
           isAggro,
+          laneIdx,
         );
+        roadWps = segRoute.waypoints;
+        routeNodeIds = segRoute.routeNodeIds;
+      } else {
+        const path = roadGraph.findNodePath(startNodeId, targetNodeId);
+        roadWps = roadGraph.buildLaneWaypoints(path, pullSpot, isAggro, laneIdx);
+        routeNodeIds = path.map((n) => n.id);
+      }
+    } else {
+      const segRoute = buildSegmentTargetRoute(
+        roadGraph,
+        startNodeId,
+        crime.segmentNodeA,
+        crime.segmentNodeB,
+        pullSpot,
+        isAggro,
+        laneIdx,
+      );
+      roadWps = segRoute.waypoints;
+      routeNodeIds = segRoute.routeNodeIds;
+    }
 
     for (const wp of roadWps) {
       if (Math.abs(wp.x - exitRoadX) < 6) {
@@ -886,17 +1018,19 @@ export function dispatchNearestUnit(
     }
   } else if (
     staticBvh &&
-    bestDist < 95 * 95 &&
+    bestDist < 20 * 20 &&
+    best.pos.x > apronThresholdX &&
     staticBvh.sweepCorridor(
       best.pos.x,
       best.pos.z,
       pullSpot.x - best.pos.x,
       pullSpot.z - best.pos.z,
       Math.max(0.1, Math.hypot(pullSpot.x - best.pos.x, pullSpot.z - best.pos.z)),
-      best.halfW + 0.55,
+      best.halfW + 0.65,
+      0.35,
     ).clear
   ) {
-    // Off-road / alley direct corridor shortcut when unobstructed
+    // Immediate close-range unobstructed final approach
     wps.push(pullSpot.clone());
   } else {
     const entry = roadGraph.findNearestRoadEntryPoint(best.pos.x, best.pos.z, staticBvh);
@@ -904,28 +1038,46 @@ export function dispatchNearestUnit(
       wps.push(entry.point);
     }
     if (crime.inVehiclePursuit) {
-      let nodePath = roadGraph.findNodePath(entry.nearestNode.id, targetNodeId);
-      if (nodePath.length === 0) {
-        const reach = roadGraph.findNearestReachableNode(pullSpot.x, pullSpot.z, entry.nearestNode.id);
-        if (reach) nodePath = roadGraph.findNodePath(entry.nearestNode.id, reach.id);
-      }
-      wps.push(...roadGraph.buildLaneWaypoints(nodePath, pullSpot, isAggro));
-    } else {
-      wps.push(
-        ...roadGraph.buildRouteToSegmentSpot(
+      if (crime.hasLineOfSight && crime.vehicleNodeId !== crime.vehicleNextNodeId) {
+        const segRoute = buildSegmentTargetRoute(
+          roadGraph,
           entry.nearestNode.id,
-          crime.segmentNodeA,
-          crime.segmentNodeB,
+          crime.vehicleNodeId,
+          crime.vehicleNextNodeId,
           pullSpot,
           isAggro,
-        ),
+          laneIdx,
+        );
+        wps.push(...segRoute.waypoints);
+        routeNodeIds = segRoute.routeNodeIds;
+      } else {
+        let nodePath = roadGraph.findNodePath(entry.nearestNode.id, targetNodeId);
+        if (nodePath.length === 0) {
+          const reach = roadGraph.findNearestReachableNode(pullSpot.x, pullSpot.z, entry.nearestNode.id);
+          if (reach) nodePath = roadGraph.findNodePath(entry.nearestNode.id, reach.id);
+        }
+        routeNodeIds = nodePath.map((n) => n.id);
+        wps.push(...roadGraph.buildLaneWaypoints(nodePath, pullSpot, isAggro, laneIdx));
+      }
+    } else {
+      const segRoute = buildSegmentTargetRoute(
+        roadGraph,
+        entry.nearestNode.id,
+        crime.segmentNodeA,
+        crime.segmentNodeB,
+        pullSpot,
+        isAggro,
+        laneIdx,
       );
+      wps.push(...segRoute.waypoints);
+      routeNodeIds = segRoute.routeNodeIds;
     }
     pruneLeadingWaypoints(best.pos, best.yaw, wps, staticBvh);
   }
 
   best.waypoints = wps;
   best.waypointIndex = 0;
+  best.routeNodeIds = routeNodeIds;
 
   playBoundAudioEvent(audio, config, 'dispatch_chirp');
   simEventLog.info(
@@ -2295,7 +2447,7 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
       );
       unit.pos.y = THREE.MathUtils.damp(
         unit.pos.y,
-        getSurfaceHeight(unit.pos.x, unit.pos.z, world),
+        getSurfaceHeight(unit.pos.x, unit.pos.z, world, unit.pos.y),
         12,
         dt,
       );
@@ -2919,6 +3071,7 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
         if (pick) {
           unit.patrolTargetNodeId = pick.id;
           const nodePath = roadGraph.findNodePath(entry.nearestNode.id, pick.id);
+          unit.routeNodeIds = nodePath.map((n) => n.id);
           const wps: THREE.Vector3[] = [];
           if (onApron && bay) {
             wps.push(
@@ -2927,7 +3080,7 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
           } else if (unit.pos.distanceToSquared(entry.point) > 9) {
             wps.push(entry.point);
           }
-          wps.push(...roadGraph.buildLaneWaypoints(nodePath, undefined, false));
+          wps.push(...roadGraph.buildLaneWaypoints(nodePath, undefined, false, unit.laneIndex ?? (unit.bayIndex % 2)));
           pruneLeadingWaypoints(unit.pos, unit.yaw, wps, staticBvh);
           unit.waypoints = wps;
           unit.waypointIndex = 0;
@@ -2958,15 +3111,18 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
         urgencyNorm >= 0.42 || isAggro || unit.impatience >= 0.48;
     }
 
+    unit.laneChangeCooldown = Math.max(0, (unit.laneChangeCooldown ?? 0) - dt);
+
     if (
       (isPursuit ||
-        (goal === 'RESPOND_TO_CALL' && unit.waypointIndex >= unit.waypoints.length)) &&
+        (goal === 'RESPOND_TO_CALL' &&
+          (unit.waypointIndex >= unit.waypoints.length ||
+            (unit.repathTimer <= 0 && unit.stallCount > 0 && unit.pos.x > apronThresholdX)))) &&
       crime &&
       primarySuspect?.alive
     ) {
       unit.repathTimer -= dt;
       if (unit.repathTimer <= 0) {
-        unit.repathTimer = isPursuit ? 0.85 : 1.5;
         const targetPos = crime.hasLineOfSight
           ? crime.inVehiclePursuit
             ? crime.vehiclePos
@@ -2975,46 +3131,86 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
           ? crime.predictedPos
           : crime.reportedPos;
         const dSq = unit.pos.distanceToSquared(targetPos);
+        const distNow = Math.sqrt(dSq);
+        unit.repathTimer = isPursuit ? (dSq < 24 * 24 ? 0.42 : 0.62) : 1.35;
+        const unitLaneIdx = unit.laneIndex ?? (unit.bayIndex % 2);
 
         if (
           crime.inVehiclePursuit &&
           crime.hasLineOfSight &&
-          dSq < 34 * 34 &&
-          staticBvh.raycastSegment(
+          dSq < 24 * 24 &&
+          unit.pos.x > apronThresholdX &&
+          staticBvh.sweepCorridor(
             unit.pos.x,
             unit.pos.z,
-            crime.vehiclePos.x,
-            crime.vehiclePos.z,
+            crime.vehiclePos.x - unit.pos.x,
+            crime.vehiclePos.z - unit.pos.z,
+            Math.max(0.1, distNow),
+            unit.halfW + 0.65,
+            0.35,
           ).clear
         ) {
-          const distNow = Math.sqrt(dSq);
-          const leadDist = distNow < 6.5 ? 0 : Math.min(7.5, distNow * 0.28);
+          let leadDist = distNow < 6.5 ? 0 : Math.min(5.5, distNow * 0.24);
+          if (leadDist > 0.2) {
+            const cFwdX = Math.sin(crime.vehicleYaw);
+            const cFwdZ = Math.cos(crime.vehicleYaw);
+            const leadSweep = staticBvh.sweepCorridor(
+              crime.vehiclePos.x,
+              crime.vehiclePos.z,
+              cFwdX,
+              cFwdZ,
+              leadDist + unit.halfL,
+              unit.halfW + 0.5,
+              0.35,
+            );
+            if (!leadSweep.clear) {
+              leadDist = Math.max(0, leadSweep.t * (leadDist + unit.halfL) - unit.halfL);
+            }
+          }
           const leadX = crime.vehiclePos.x + Math.sin(crime.vehicleYaw) * leadDist;
           const leadZ = crime.vehiclePos.z + Math.cos(crime.vehicleYaw) * leadDist;
-          unit.waypoints = [new THREE.Vector3(leadX, roadGraph.roadSurfaceY, leadZ)];
+          const leadDirectClear =
+            leadDist < 0.2 ||
+            staticBvh.sweepCorridor(
+              unit.pos.x,
+              unit.pos.z,
+              leadX - unit.pos.x,
+              leadZ - unit.pos.z,
+              Math.max(0.1, Math.hypot(leadX - unit.pos.x, leadZ - unit.pos.z)),
+              unit.halfW + 0.55,
+              0.35,
+            ).clear;
+          unit.waypoints = [
+            leadDirectClear
+              ? new THREE.Vector3(leadX, crime.vehiclePos.y, leadZ)
+              : crime.vehiclePos.clone(),
+          ];
           unit.waypointIndex = 0;
+          unit.routeNodeIds = [];
         } else if (
-          dSq < 68 * 68 &&
-          unit.pos.x > apronThresholdX - 2 &&
+          dSq < 20 * 20 &&
+          unit.pos.x > apronThresholdX &&
           staticBvh.sweepCorridor(
             unit.pos.x,
             unit.pos.z,
             targetPos.x - unit.pos.x,
             targetPos.z - unit.pos.z,
-            Math.max(0.1, Math.sqrt(dSq)),
-            unit.halfW + 0.55,
+            Math.max(0.1, distNow),
+            unit.halfW + 0.65,
+            0.35,
           ).clear
         ) {
-          // Direct off-road/alley corridor toward known or predicted location
+          // Close-range unobstructed final approach
           unit.waypoints = [targetPos.clone()];
           unit.waypointIndex = 0;
+          unit.routeNodeIds = [];
         } else {
-          // Handles both road-network repath and apron-exit repath cleanly without getting stuck
-          const wps: THREE.Vector3[] = [];
+          // Road-network & apron-exit repath preserving stable routes to avoid steering jitter
+          const prefixWps: THREE.Vector3[] = [];
           const [apronExitX] = roadGraph.stationExitPoint;
           if (unit.pos.x <= apronThresholdX - 2) {
             const exitZ = bay ? bay.parkPos[2] : unit.pos.z;
-            wps.push(
+            prefixWps.push(
               new THREE.Vector3(apronExitX, world.surfaceHeights.apron, exitZ),
             );
           }
@@ -3024,32 +3220,62 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
             staticBvh,
           );
           if (unit.pos.distanceToSquared(entry.point) > 9) {
-            wps.push(entry.point);
+            prefixWps.push(entry.point);
           }
+
+          let roadWps: THREE.Vector3[];
+          let newRouteNodeIds: number[];
           if (crime.inVehiclePursuit) {
-            const targetNodeId = crime.hasLineOfSight
-              ? crime.vehicleNextNodeId
-              : roadGraph.findNearestNode(targetPos.x, targetPos.z).id;
-            let path = roadGraph.findNodePath(entry.nearestNode.id, targetNodeId);
-            if (path.length === 0) {
-              const reach = roadGraph.findNearestReachableNode(targetPos.x, targetPos.z, entry.nearestNode.id);
-              if (reach) path = roadGraph.findNodePath(entry.nearestNode.id, reach.id);
-            }
-            wps.push(...roadGraph.buildLaneWaypoints(path, targetPos, recklessness > 0.35));
-          } else {
-            wps.push(
-              ...roadGraph.buildRouteToSegmentSpot(
+            if (crime.hasLineOfSight && crime.vehicleNodeId !== crime.vehicleNextNodeId) {
+              const segRoute = buildSegmentTargetRoute(
+                roadGraph,
                 entry.nearestNode.id,
-                crime.segmentNodeA,
-                crime.segmentNodeB,
+                crime.vehicleNodeId,
+                crime.vehicleNextNodeId,
                 targetPos,
                 recklessness > 0.35,
-              ),
+                unitLaneIdx,
+              );
+              roadWps = segRoute.waypoints;
+              newRouteNodeIds = segRoute.routeNodeIds;
+            } else {
+              const targetNodeId = roadGraph.findNearestNode(targetPos.x, targetPos.z).id;
+              let path = roadGraph.findNodePath(entry.nearestNode.id, targetNodeId);
+              if (path.length === 0) {
+                const reach = roadGraph.findNearestReachableNode(targetPos.x, targetPos.z, entry.nearestNode.id);
+                if (reach) path = roadGraph.findNodePath(entry.nearestNode.id, reach.id);
+              }
+              newRouteNodeIds = path.map((n) => n.id);
+              roadWps = roadGraph.buildLaneWaypoints(path, targetPos, recklessness > 0.35, unitLaneIdx);
+            }
+          } else {
+            const segRoute = buildSegmentTargetRoute(
+              roadGraph,
+              entry.nearestNode.id,
+              crime.segmentNodeA,
+              crime.segmentNodeB,
+              targetPos,
+              recklessness > 0.35,
+              unitLaneIdx,
             );
+            roadWps = segRoute.waypoints;
+            newRouteNodeIds = segRoute.routeNodeIds;
           }
-          pruneLeadingWaypoints(unit.pos, unit.yaw, wps, staticBvh);
-          unit.waypoints = wps;
-          unit.waypointIndex = 0;
+
+          const sameRoute =
+            unit.waypoints.length >= 2 &&
+            unit.waypointIndex < unit.waypoints.length &&
+            areNodePathsEqual(unit.routeNodeIds, newRouteNodeIds);
+          if (sameRoute) {
+            // Smoothly update destination point without discarding active road waypoints
+            unit.waypoints[unit.waypoints.length - 1].copy(targetPos);
+          } else {
+            const wps = [...prefixWps, ...roadWps];
+            pruneLeadingWaypoints(unit.pos, unit.yaw, wps, staticBvh);
+            unit.waypoints = wps;
+            unit.waypointIndex = 0;
+            unit.routeNodeIds = newRouteNodeIds;
+          }
         }
       }
     }
@@ -3089,6 +3315,9 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
       unit.impatience = 0;
       unit.reverseTimer = 0;
       unit.stallCount = 0;
+      unit.reverseElapsed = 0;
+      unit.reverseProgressTimer = 0;
+      unit.postReverseTimer = 0;
       unit.bayApproachTimer = 0;
       unit.status = UnitStatus.AtStation;
       unit.activeGoal = 'STATION_STANDBY';
@@ -3195,16 +3424,23 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
       const fwdZ = Math.cos(unit.yaw);
       const forwardDot = dx * fwdX + dz * fwdZ;
 
+      const nextWpAfter = !isFinalWp ? unit.waypoints[unit.waypointIndex + 1] : null;
+      const nextWpDist = nextWpAfter
+        ? Math.hypot(nextWpAfter.x - unit.pos.x, nextWpAfter.z - unit.pos.z)
+        : 0;
       if (
         dist < (isFinalWp ? 3.2 : 5.2) ||
-        (!isFinalWp &&
-          dist < 14 &&
-          forwardDot < 1.0 &&
-          staticBvh.raycastSegment(
+        (nextWpAfter &&
+          dist < 13 &&
+          forwardDot < 0.8 &&
+          nextWpDist > 0.2 &&
+          staticBvh.sweepCorridor(
             unit.pos.x,
             unit.pos.z,
-            unit.waypoints[unit.waypointIndex + 1].x,
-            unit.waypoints[unit.waypointIndex + 1].z,
+            nextWpAfter.x - unit.pos.x,
+            nextWpAfter.z - unit.pos.z,
+            nextWpDist,
+            unit.halfW + 0.45,
           ).clear)
       ) {
         unit.waypointIndex++;
@@ -3216,34 +3452,165 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
           unit.waypointIndex,
           lookDist,
         );
-        const baseDesiredYaw = Math.atan2(aim.targetX - unit.pos.x, aim.targetZ - unit.pos.z);
+        const purePursuitYaw = Math.atan2(aim.targetX - unit.pos.x, aim.targetZ - unit.pos.z);
+        let baseDesiredYaw = purePursuitYaw;
+        let activeLaneCorridor = null;
 
-        let upcomingCornerFactor = 1.0;
-        if (dist < 16 && unit.waypointIndex + 1 < unit.waypoints.length) {
-          const nextWp = unit.waypoints[unit.waypointIndex + 1];
-          const ndx = nextWp.x - wp.x;
-          const ndz = nextWp.z - wp.z;
-          if (ndx * ndx + ndz * ndz > 4) {
-            const nextYaw = Math.atan2(ndx, ndz);
-            const bend = Math.abs(normalizeAngle(nextYaw - baseDesiredYaw));
-            if (bend > 0.42) {
-              upcomingCornerFactor = THREE.MathUtils.lerp(0.42, 0.72, recklessness);
+        // Active directional lane guidance & multi-lane overtaking when on road segments
+        const onStreetSegment =
+          unit.pos.x > apronThresholdX + 1.0 && (!isReturningGoal || distToBay > 18);
+        const activeSeg = onStreetSegment
+          ? resolveActiveRoadSegment(unit.pos, unit.yaw, unit.routeNodeIds, roadGraph)
+          : null;
+        if (activeSeg) {
+          const curLane = unit.laneIndex ?? (unit.bayIndex % 2);
+          let segInfo = roadGraph.getEdgeLaneInfo(activeSeg.fromNode.id, activeSeg.toNode.id, curLane);
+          const rightXNow = Math.cos(unit.yaw);
+          const rightZNow = -Math.sin(unit.yaw);
+
+          if (segInfo.dirLanes >= 2 && (unit.laneChangeCooldown ?? 0) <= 0 && !isFinalWp) {
+            const progNow = roadGraph.findDirectedEdgeProgress(
+              unit.pos.x,
+              unit.pos.z,
+              activeSeg.fromNode,
+              activeSeg.toNode,
+            );
+            const roadRightX = -progNow.tz;
+            const roadRightZ = progNow.tx;
+            let blockedAhead = false;
+            for (const other of allVehicles) {
+              if (other.id === unit.id) continue;
+              const odx = other.x - unit.pos.x;
+              const odz = other.z - unit.pos.z;
+              const fwdD = odx * fwdX + odz * fwdZ;
+              if (fwdD < 2.8 || fwdD > 16.5) continue;
+              const latD = Math.abs(odx * rightXNow + odz * rightZNow);
+              if (latD < segInfo.laneWidth * 0.62 && other.speed < Math.max(6.0, Math.abs(unit.speed) - 1.0)) {
+                blockedAhead = true;
+                break;
+              }
+            }
+            if (blockedAhead) {
+              const candLane = (segInfo.clampedLane + 1) % segInfo.dirLanes;
+              const candInfo = roadGraph.getEdgeLaneInfo(
+                activeSeg.fromNode.id,
+                activeSeg.toNode.id,
+                candLane,
+              );
+              let candClear = true;
+              for (const other of allVehicles) {
+                if (other.id === unit.id) continue;
+                const odx = other.x - unit.pos.x;
+                const odz = other.z - unit.pos.z;
+                const fwdD = odx * progNow.tx + odz * progNow.tz;
+                if (fwdD < -8.0 || fwdD > 14.5) continue;
+                const otherLat =
+                  (other.x - progNow.projX) * roadRightX +
+                  (other.z - progNow.projZ) * roadRightZ;
+                if (Math.abs(otherLat - candInfo.laneOffset) < candInfo.laneWidth * 0.68) {
+                  candClear = false;
+                  break;
+                }
+              }
+              if (candClear) {
+                unit.laneIndex = candLane;
+                unit.laneChangeCooldown = 2.4;
+                segInfo = candInfo;
+              }
             }
           }
-        } else if (isFinalWp && !isPursuit && dist < 13) {
-          upcomingCornerFactor = THREE.MathUtils.clamp(dist / 13, 0.25, 1.0);
+
+          if (unit.laneLateralPos === undefined) {
+            unit.laneLateralPos = segInfo.laneOffset;
+          }
+          unit.laneLateralPos = THREE.MathUtils.damp(unit.laneLateralPos, segInfo.laneOffset, 5.2, dt);
+
+          const guidance = roadGraph.computeLaneFollowGuidance(
+            unit.pos.x,
+            unit.pos.z,
+            activeSeg.fromNode,
+            activeSeg.toNode,
+            unit.laneIndex ?? (unit.bayIndex % 2),
+            lookDist,
+            unit.laneLateralPos - segInfo.laneOffset,
+            urgencyNorm >= 0.48 || isPursuit,
+          );
+          if (guidance.progressT > 0.08 && guidance.progressT < 0.88) {
+            activeLaneCorridor = guidance.corridor;
+            if (!isFinalWp) {
+              const laneYaw = Math.atan2(guidance.aimX - unit.pos.x, guidance.aimZ - unit.pos.z);
+              if (Math.abs(normalizeAngle(laneYaw - purePursuitYaw)) < 0.45) {
+                baseDesiredYaw = laneYaw;
+              }
+            }
+          }
+        }
+
+        // Orbit-breaker: prevent endless tight circling when a stationary call or stalled target sits inside turning circle
+        const wpDesiredYaw = Math.atan2(dx, dz);
+        const wpAbsYawDiff = Math.abs(normalizeAngle(wpDesiredYaw - unit.yaw));
+        if (
+          isFinalWp &&
+          dist < 13.5 &&
+          forwardDot < 0.22 * dist &&
+          wpAbsYawDiff > 1.32 &&
+          unit.reverseTimer <= 0 &&
+          (unit.postReverseTimer ?? 0) <= 0
+        ) {
+          if (goal === 'RESPOND_TO_CALL' && dist < 9.5) {
+            dismountUnit(unit, officersById, cowardiceLevel, staticBvh, config, rng, false, map);
+            unit.rig.root.position.copy(unit.pos);
+            unit.rig.root.rotation.y = unit.yaw;
+            syncMountedSeats();
+            continue;
+          } else {
+            const rearOrbitSweep = staticBvh.sweepCorridor(
+              unit.pos.x - fwdX * (unit.halfL * 0.4),
+              unit.pos.z - fwdZ * (unit.halfL * 0.4),
+              -fwdX,
+              -fwdZ,
+              3.2 + unit.halfL,
+              unit.halfW + 0.25,
+              0.25,
+            );
+            if (rearOrbitSweep.clear) {
+              const yawSign = (normalizeAngle(wpDesiredYaw - unit.yaw) >= 0 ? 1 : -1) as 1 | -1;
+              unit.reverseTimer = 0.85;
+              unit.reverseSteerDir = yawSign;
+              unit.reverseElapsed = 0;
+              unit.reverseAnchorX = unit.pos.x;
+              unit.reverseAnchorZ = unit.pos.z;
+              unit.reverseProgressTimer = 0;
+            }
+          }
+        }
+
+        let cornerSpeedCap = computeUpcomingCornerSpeedCap(
+          unit.pos,
+          unit.yaw,
+          unit.waypoints,
+          unit.waypointIndex,
+          maxCruise,
+          recklessness,
+          38,
+        );
+        if (isFinalWp && !isPursuit && dist < 14) {
+          cornerSpeedCap = Math.min(
+            cornerSpeedCap,
+            maxCruise * THREE.MathUtils.clamp(dist / 14, 0.24, 1.0),
+          );
         }
 
         const absYawDiff = Math.abs(normalizeAngle(baseDesiredYaw - unit.yaw));
         const curTurnFactor =
           absYawDiff > 1.15
-            ? 0.28
+            ? 0.32
             : absYawDiff > 0.65
-            ? THREE.MathUtils.lerp(0.42, 0.58, recklessness)
+            ? THREE.MathUtils.lerp(0.45, 0.62, recklessness)
             : absYawDiff > 0.3
-            ? THREE.MathUtils.lerp(0.65, 0.82, recklessness)
+            ? THREE.MathUtils.lerp(0.7, 0.85, recklessness)
             : 1.0;
-        const baseGoalSpeed = maxCruise * Math.min(upcomingCornerFactor, curTurnFactor);
+        const baseGoalSpeed = Math.min(cornerSpeedCap, maxCruise * curTurnFactor);
 
         const avoid = computeAvoidanceSteerAndSpeed({
           selfId: unit.id,
@@ -3263,25 +3630,35 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
           recklessness,
           impatience: unit.impatience,
           targetVehicleId: isPursuit && crime ? `getaway-${crime.id}` : undefined,
+          postReverseTimer: unit.postReverseTimer,
+          postReverseDir: unit.postReverseDir,
+          laneCorridor: activeLaneCorridor,
         });
         unit.avoidanceSteer = avoid.nextSteerBias;
         unit.debugAvoidActive =
           avoid.wallBlocked || avoid.vehicleBlocked || Math.abs(avoid.nextSteerBias) > 0.05;
         unit.lateralOffset = 0;
 
-        const revState = {
+        const revState: ImpatienceReverseState = {
           impatience: unit.impatience,
           stuckTimer: unit.stuckTimer,
           reverseTimer: unit.reverseTimer,
           reverseSteerDir: unit.reverseSteerDir,
           stallCount: unit.stallCount,
+          reverseElapsed: unit.reverseElapsed,
+          reverseAnchorX: unit.reverseAnchorX,
+          reverseAnchorZ: unit.reverseAnchorZ,
+          reverseProgressTimer: unit.reverseProgressTimer,
+          postReverseTimer: unit.postReverseTimer,
+          postReverseDir: unit.postReverseDir,
         };
         const revStep = updateImpatienceAndReverse(revState, {
+          pos: unit.pos,
           baseGoalSpeed,
           actualSpeed: unit.speed,
           avoid,
           patienceRate: 0.22 + urgencyNorm * 0.4,
-          reverseThresholdSec: THREE.MathUtils.lerp(1.9, 1.05, urgencyNorm),
+          reverseThresholdSec: THREE.MathUtils.lerp(1.8, 1.0, urgencyNorm),
           reverseDurationSec: 1.25,
           dt,
         });
@@ -3290,10 +3667,22 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
         unit.reverseTimer = revState.reverseTimer;
         unit.reverseSteerDir = revState.reverseSteerDir;
         unit.stallCount = revState.stallCount ?? 0;
+        unit.reverseElapsed = revState.reverseElapsed;
+        unit.reverseAnchorX = revState.reverseAnchorX;
+        unit.reverseAnchorZ = revState.reverseAnchorZ;
+        unit.reverseProgressTimer = revState.reverseProgressTimer;
+        unit.postReverseTimer = revState.postReverseTimer;
+        unit.postReverseDir = revState.postReverseDir;
 
         if (revStep.justFinishedReverse) {
           if (crime && primarySuspect?.alive && unit.pos.x > apronThresholdX) {
             unit.repathTimer = 0;
+            if (goal === 'RESPOND_TO_CALL') {
+              unit.waypointIndex = unit.waypoints.length;
+            }
+          } else if (goal === 'PATROL_STREETS') {
+            unit.waypoints = [];
+            unit.waypointIndex = 0;
           } else if (goal === 'RETURN_TO_STATION' || goal === 'RETREAT_TO_STATION') {
             routeUnitToStation(unit, goal === 'RETREAT_TO_STATION', roadGraph, config, staticBvh, map);
           }
@@ -3306,13 +3695,14 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
           unit.dyn,
           unit.rig.bodyGroup,
           {
-            targetSpeed: revStep.isReversing ? -4.6 : avoid.speedCap,
+            targetSpeed: revStep.isReversing ? -4.5 : avoid.speedCap,
             desiredYaw: avoid.desiredYaw,
             maxAccel,
             maxBrake,
             maxSteerRate,
-            lateralGrip: THREE.MathUtils.lerp(6.8, 5.2, recklessness) * gripScale,
+            lateralGrip: THREE.MathUtils.lerp(7.0, 5.8, recklessness) * gripScale,
             mass: unit.mass,
+            wheelbase: getUnitWheelbase(unit.vehicleKind),
             reverseTurnDir: revStep.isReversing ? unit.reverseSteerDir : 0,
           },
           dt,
@@ -3321,7 +3711,7 @@ export function updatePoliceUnits(ctx: PoliceUnitUpdateContext, dt: number): voi
         unit.speed = signedSpeed;
         unit.pos.y = THREE.MathUtils.damp(
           unit.pos.y,
-          getSurfaceHeight(unit.pos.x, unit.pos.z, world),
+          getSurfaceHeight(unit.pos.x, unit.pos.z, world, unit.pos.y),
           12,
           dt,
         );

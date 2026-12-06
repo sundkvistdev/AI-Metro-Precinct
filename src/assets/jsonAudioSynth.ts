@@ -9,6 +9,8 @@ export type AudioVoiceQuality = 'low' | 'normal' | 'high';
 interface SirenVoice {
   osc1: OscillatorNode;
   osc2: OscillatorNode;
+  bufferSource?: AudioBufferSourceNode;
+  activeBufferAssetId?: string;
   filter: BiquadFilterNode;
   gain: GainNode;
   panner: PannerNode;
@@ -98,12 +100,55 @@ export class JsonAudioSynth {
     this.audioAssets = audioAssets;
     this.cachedNoiseBuffers.clear();
     this.missingAssetLogged.clear();
+    this.preloadCompiledAudio();
   }
 
   public setMediaAssets(mediaAssets: Record<string, ImportedMediaAsset>): void {
     this.mediaAssets = mediaAssets;
     this.decodedAudioBuffers.clear();
     this.decodingAudioPromises.clear();
+    this.preloadCompiledAudio();
+  }
+
+  private preloadCompiledAudio(): void {
+    if (!this.ctx) return;
+    for (const [id, asset] of Object.entries(this.audioAssets)) {
+      if (asset.compiledUrl) {
+        void this.decodeCompiledAudio(id, asset.compiledUrl);
+      }
+    }
+  }
+
+  private async decodeCompiledAudio(assetId: string, url: string): Promise<AudioBuffer | null> {
+    const cacheKey = `__compiled_${assetId}`;
+    const existing = this.decodedAudioBuffers.get(cacheKey);
+    if (existing) return existing;
+
+    const inflight = this.decodingAudioPromises.get(cacheKey);
+    if (inflight) return inflight;
+
+    this.ensureContext();
+    if (!this.ctx) return null;
+    const ctx = this.ctx;
+
+    const promise = fetch(url, { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((arr) => ctx.decodeAudioData(arr))
+      .then((buffer) => {
+        this.decodedAudioBuffers.set(cacheKey, buffer);
+        this.decodingAudioPromises.delete(cacheKey);
+        return buffer;
+      })
+      .catch(() => {
+        this.decodingAudioPromises.delete(cacheKey);
+        return null;
+      });
+
+    this.decodingAudioPromises.set(cacheKey, promise);
+    return promise;
   }
 
   public subscribePreviewState(listener: () => void): () => void {
@@ -250,6 +295,7 @@ export class JsonAudioSynth {
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+    this.preloadCompiledAudio();
     const compressor = this.ctx.createDynamicsCompressor();
     compressor.threshold.setValueAtTime(-14, this.ctx.currentTime);
     compressor.knee.setValueAtTime(14, this.ctx.currentTime);
@@ -502,6 +548,51 @@ export class JsonAudioSynth {
     const asset = this.audioAssets[assetId];
     const spec = asset?.siren;
 
+    const compiledBuf = asset?.compiledUrl
+      ? this.decodedAudioBuffers.get(`__compiled_${assetId}`)
+      : undefined;
+    if (asset?.compiledUrl && !compiledBuf) {
+      void this.decodeCompiledAudio(assetId, asset.compiledUrl);
+    }
+
+    const gainScale = binding.gainScale ?? 1.0;
+
+    if (compiledBuf && !spec) {
+      if (voice.activeBufferAssetId !== assetId) {
+        if (voice.bufferSource) {
+          try {
+            voice.bufferSource.stop();
+            voice.bufferSource.disconnect();
+          } catch {
+            // ignore
+          }
+          voice.bufferSource = undefined;
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = compiledBuf;
+        src.loop = true;
+        src.connect(voice.gain);
+        src.start(now);
+        voice.bufferSource = src;
+        voice.activeBufferAssetId = assetId;
+        voice.osc1.frequency.setTargetAtTime(0, now, 0.01);
+        voice.osc2.frequency.setTargetAtTime(0, now, 0.01);
+      }
+      voice.gain.gain.setTargetAtTime((asset?.gain ?? 0.22) * gainScale, now, 0.05);
+      return;
+    }
+
+    if (voice.bufferSource) {
+      try {
+        voice.bufferSource.stop();
+        voice.bufferSource.disconnect();
+      } catch {
+        // ignore
+      }
+      voice.bufferSource = undefined;
+      voice.activeBufferAssetId = undefined;
+    }
+
     let freq = 720;
     if (resolvedPattern === SirenPattern.HiLo && spec) {
       const step =
@@ -519,7 +610,6 @@ export class JsonAudioSynth {
     voice.filter.frequency.setTargetAtTime(spec?.bandpassFreq ?? 1150, now, 0.04);
     voice.osc1.frequency.setTargetAtTime(freq, now, 0.02);
     voice.osc2.frequency.setTargetAtTime(freq * detune, now, 0.02);
-    const gainScale = binding.gainScale ?? 1.0;
     voice.gain.gain.setTargetAtTime((asset?.gain ?? 0.22) * gainScale, now, 0.05);
   }
 
@@ -562,6 +652,8 @@ export class JsonAudioSynth {
   public upsertAudioAsset(id: string, asset: ProceduralAudioAsset): void {
     this.audioAssets[id] = asset;
     this.cachedNoiseBuffers.delete(id);
+    this.decodedAudioBuffers.delete(`__compiled_${id}`);
+    this.decodingAudioPromises.delete(`__compiled_${id}`);
     this.missingAssetLogged.delete(id);
   }
 
@@ -768,6 +860,35 @@ export class JsonAudioSynth {
       return;
     }
 
+    if (clonedAsset.compiledUrl && (!clonedAsset.chirp && !clonedAsset.noiseBurst && !clonedAsset.siren || clonedAsset.kind === 'audio_clip')) {
+      void this.decodeCompiledAudio(clonedAsset.id, clonedAsset.compiledUrl).then((buf) => {
+        if (voice.disposed || !buf || !this.ctx || !this.dryBus) {
+          if (!voice.disposed && !buf) this.stopAudioPreview();
+          return;
+        }
+        const now = this.ctx.currentTime;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = voice.loop;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(
+          THREE.MathUtils.clamp(voice.asset.gain || 0.5, 0.02, 1.0),
+          now,
+        );
+        src.connect(gain);
+        gain.connect(this.dryBus);
+        voice.bufferSource = src;
+        voice.gain = gain;
+        src.onended = () => {
+          if (!voice.disposed && !voice.loop) {
+            this.stopAudioPreview();
+          }
+        };
+        src.start(now);
+      });
+      return;
+    }
+
     if (clonedAsset.kind === 'audio_clip' && clonedAsset.clip?.mediaId) {
       const mediaId = clonedAsset.clip.mediaId;
       void this.decodeMediaAudio(mediaId).then((buf) => {
@@ -883,6 +1004,43 @@ export class JsonAudioSynth {
 
     const scaledGain = THREE.MathUtils.clamp((asset.gain || 0.25) * gainScale, 0.005, 1.5);
     const now = this.ctx.currentTime;
+
+    if (asset.compiledUrl && (!asset.chirp && !asset.noiseBurst && !asset.siren || asset.kind === 'audio_clip')) {
+      const cached = this.decodedAudioBuffers.get(`__compiled_${assetId}`);
+      if (cached) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = cached;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(Math.max(0.01, scaledGain), now);
+        src.connect(gain);
+
+        const nodesToDisconnect: AudioNode[] = [src, gain];
+        if (worldPos) {
+          const panner = this.ctx.createPanner();
+          panner.panningModel = 'equalpower';
+          panner.distanceModel = 'inverse';
+          panner.refDistance = isGunshot ? 68 : 22;
+          panner.maxDistance = maxDist;
+          panner.rolloffFactor = isGunshot ? 0.55 : 1.15;
+          panner.setPosition(worldPos.x, worldPos.y + 1.2, worldPos.z);
+          gain.connect(panner);
+          panner.connect(this.dryBus);
+          if (isGunshot && this.gunshotEchoInput) {
+            panner.connect(this.gunshotEchoInput);
+          } else {
+            panner.connect(this.echoInput);
+          }
+          nodesToDisconnect.push(panner);
+        } else {
+          gain.connect(this.dryBus);
+          gain.connect(isGunshot && this.gunshotEchoInput ? this.gunshotEchoInput : this.echoInput);
+        }
+        this.trackTransientCleanup(src, nodesToDisconnect);
+        src.start(now);
+        return;
+      }
+      void this.decodeCompiledAudio(assetId, asset.compiledUrl);
+    }
 
     if (asset.kind === 'audio_clip' && asset.clip?.mediaId) {
       const cached = this.decodedAudioBuffers.get(asset.clip.mediaId);

@@ -109,6 +109,7 @@ export interface CivilianCarRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   wheels: THREE.Group[];
+  frontWheels: THREE.Group[];
   detachableParts: DetachablePartRef[];
   hinges: Record<string, BuiltHingeRef>;
   seats: BuiltSeatRef[];
@@ -137,7 +138,7 @@ export function disposeLiveryTextureCache(): void {
 }
 
 function makeHaloSprite(
-  texture: THREE.CanvasTexture,
+  texture: THREE.Texture,
   colorHex: number,
   scaleX: number,
   scaleY: number,
@@ -297,8 +298,8 @@ function attachLiveryDecals(
 ): void {
   const customStripeKey = `livery_${livery.id}_stripe`;
   const stripeTex =
-    textures.byId[customStripeKey] instanceof THREE.CanvasTexture
-      ? (textures.byId[customStripeKey] as THREE.CanvasTexture)
+    textures.byId[customStripeKey]
+      ? textures.byId[customStripeKey]
       : getLiveryStripeTexture(livery, unitNumber);
   const roofTex = getRoofCallsignTexture(livery, unitNumber);
   const chevronTex = getRearChevronTexture(livery);
@@ -1121,8 +1122,9 @@ export function createCivilianCar(
 
   const bodyGroup = (built.tags['bodyGroup']?.[0] as THREE.Group) ?? new THREE.Group();
   const taggedWheels = built.tags['wheel'] ?? [];
+  const taggedFront = built.tags['frontWheel'] ?? [];
   const frontRear = [
-    ...(built.tags['frontWheel'] ?? []),
+    ...taggedFront,
     ...(built.tags['rearWheel'] ?? []),
   ];
   const wheels = (taggedWheels.length > 0 ? taggedWheels : frontRear) as THREE.Group[];
@@ -1130,12 +1132,16 @@ export function createCivilianCar(
     w.rotation.order = 'YXZ';
     w.userData.bentAmount = 0;
   }
+  const frontWheels = (
+    taggedFront.length > 0 ? taggedFront : wheels.filter((w) => w.position.z > 0.3)
+  ) as THREE.Group[];
   const detachableParts = collectCrashPartsFromBuilt(root, built);
 
   return {
     root,
     bodyGroup,
     wheels,
+    frontWheels,
     detachableParts,
     hinges: built.hinges,
     seats: built.seats,

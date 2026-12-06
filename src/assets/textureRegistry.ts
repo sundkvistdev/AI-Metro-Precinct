@@ -57,7 +57,7 @@ function createPlainAsphaltPadTexture(maxAnisotropy: number): THREE.CanvasTextur
 }
 
 export class TextureRegistry {
-  public readonly byId: Record<string, THREE.CanvasTexture> = {};
+  public readonly byId: Record<string, THREE.Texture> = {};
   public readonly magentaFallback: THREE.CanvasTexture;
   public readonly plainAsphaltPad: THREE.CanvasTexture;
   private readonly reportedMissing = new Set<string>();
@@ -78,7 +78,26 @@ export class TextureRegistry {
 
     for (const [id, texDef] of Object.entries(assets.textures)) {
       try {
-        this.byId[id] = renderJsonTexture(texDef, this.maxAnisotropy, this.media);
+        if (texDef.compiledImage) {
+          const tex = new THREE.Texture(texDef.compiledImage);
+          tex.colorSpace =
+            texDef.colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          tex.anisotropy = Math.min(texDef.anisotropy ?? 8, this.maxAnisotropy);
+          const shouldRepeat =
+            Boolean(texDef.repeat && (texDef.repeat[0] !== 1 || texDef.repeat[1] !== 1)) ||
+            /^(asphalt_|facade_|storefront_|sidewalk_|roughness_)/.test(id);
+          if (shouldRepeat) {
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+          }
+          if (texDef.repeat) {
+            tex.repeat.set(texDef.repeat[0], texDef.repeat[1]);
+          }
+          tex.needsUpdate = true;
+          this.byId[id] = tex;
+        } else {
+          this.byId[id] = renderJsonTexture(texDef, this.maxAnisotropy, this.media);
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[TEXTURE RENDER ERROR] (${id}): ${msg}`);
@@ -98,13 +117,19 @@ export class TextureRegistry {
     this.media = media;
   }
 
-  public upsertTexture(id: string, asset: LoadedJsonAssets['textures'][string]): THREE.CanvasTexture {
+  public upsertTexture(id: string, asset: LoadedJsonAssets['textures'][string]): THREE.Texture {
     const existing = this.byId[id];
     const nextTex = renderJsonTexture(asset, this.maxAnisotropy, this.media);
     if (existing && existing !== this.magentaFallback) {
       const prevCanvas = existing.image as HTMLCanvasElement | undefined;
       const nextCanvas = nextTex.image as HTMLCanvasElement;
-      if (prevCanvas && prevCanvas.width === nextCanvas.width && prevCanvas.height === nextCanvas.height) {
+      if (
+        existing instanceof THREE.CanvasTexture &&
+        prevCanvas &&
+        typeof prevCanvas.getContext === 'function' &&
+        prevCanvas.width === nextCanvas.width &&
+        prevCanvas.height === nextCanvas.height
+      ) {
         const ctx = prevCanvas.getContext('2d');
         if (ctx) {
           ctx.clearRect(0, 0, prevCanvas.width, prevCanvas.height);
@@ -128,7 +153,7 @@ export class TextureRegistry {
     return nextTex;
   }
 
-  public get(id: string): THREE.CanvasTexture {
+  public get(id: string): THREE.Texture {
     const tex = this.byId[id];
     if (tex) return tex;
 
@@ -150,40 +175,40 @@ export class TextureRegistry {
     return Boolean(this.byId[id]);
   }
 
-  public get asphaltRoadV(): THREE.CanvasTexture {
+  public get asphaltRoadV(): THREE.Texture {
     return this.get('asphalt_road_v');
   }
-  public get asphaltRoadH(): THREE.CanvasTexture {
+  public get asphaltRoadH(): THREE.Texture {
     return this.get('asphalt_road_h');
   }
-  public get intersectionPad(): THREE.CanvasTexture {
+  public get intersectionPad(): THREE.Texture {
     return this.get('intersection_pad');
   }
-  public get sidewalkPaver(): THREE.CanvasTexture {
+  public get sidewalkPaver(): THREE.Texture {
     return this.get('sidewalk_paver');
   }
-  public get contactShadow(): THREE.CanvasTexture {
+  public get contactShadow(): THREE.Texture {
     return this.get('contact_shadow');
   }
-  public get policeDoorDecal(): THREE.CanvasTexture {
+  public get policeDoorDecal(): THREE.Texture {
     return this.get('police_door_decal');
   }
-  public get precinctSign(): THREE.CanvasTexture {
+  public get precinctSign(): THREE.Texture {
     return this.get('precinct_sign');
   }
-  public get lightHalo(): THREE.CanvasTexture {
+  public get lightHalo(): THREE.Texture {
     return this.get('light_halo');
   }
-  public get lightCookieRotator(): THREE.CanvasTexture {
+  public get lightCookieRotator(): THREE.Texture {
     return this.get('light_cookie_rotator');
   }
-  public get roughnessAsphalt(): THREE.CanvasTexture {
+  public get roughnessAsphalt(): THREE.Texture {
     return this.get('roughness_asphalt');
   }
-  public get roughnessConcrete(): THREE.CanvasTexture {
+  public get roughnessConcrete(): THREE.Texture {
     return this.get('roughness_concrete');
   }
-  public get buildingFacades(): THREE.CanvasTexture[] {
+  public get buildingFacades(): THREE.Texture[] {
     return [
       this.get('facade_brick'),
       this.get('facade_concrete'),
@@ -191,7 +216,7 @@ export class TextureRegistry {
       this.get('facade_office'),
     ];
   }
-  public get storefrontFacade(): THREE.CanvasTexture {
+  public get storefrontFacade(): THREE.Texture {
     return this.get('storefront_retail');
   }
 
