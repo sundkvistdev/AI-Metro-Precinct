@@ -8,7 +8,10 @@
 	"targetFormat": "png",
 	"anisotropy": 8,
 	"layers": [
-		{ "op": "fill", "color": "#e2e8f0" },
+		{
+			"op": "fill",
+			"color": "#e2e8f0"
+		},
 		{
 			"op": "facade_windows",
 			"seedOffset": 23,
@@ -18,8 +21,18 @@
 			"frameColor": "#475569",
 			"litChance": 0.45,
 			"litColor": "#fef3c7",
-			"coolColors": ["#38bdf8", "#0284c7"]
+			"coolColors": [
+				"#38bdf8",
+				"#0284c7"
+			]
 		},
-		{ "op": "rect", "x": 0, "y": 484, "w": 512, "h": 28, "color": "#dc2626" }
+		{
+			"op": "rect",
+			"x": 0,
+			"y": 484,
+			"w": 512,
+			"h": 28,
+			"color": "#dc2626"
+		}
 	]
 }

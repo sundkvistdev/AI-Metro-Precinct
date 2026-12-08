@@ -2,25 +2,215 @@
 	"format": "jdata-model-v2",
 	"id": "building_skyscraper",
 	"seed": 920101,
-	"flags": { "category": "building", "collidable": true, "castShadow": true, "receiveShadow": true },
+	"flags": {
+		"category": "building",
+		"collidable": true,
+		"castShadow": true,
+		"receiveShadow": true
+	},
 	"materials": {
-		"glass": { "type": "physical", "color": "#dbeafe", "roughness": 0.18, "metalness": 0.45, "clearcoat": 0.7, "textureRef": "facade_glass_tower" },
-		"podium": { "type": "standard", "color": "#475569", "roughness": 0.65, "metalness": 0.25, "textureRef": "facade_concrete" },
-		"steel": { "type": "standard", "color": "#334155", "roughness": 0.42, "metalness": 0.7 },
-		"beacon": { "type": "standard", "color": "#f87171", "emissive": "#ef4444", "emissiveIntensity": 2.4, "roughness": 0.3 },
-		"helipad": { "type": "standard", "color": "#1e293b", "roughness": 0.8 },
-		"padRing": { "type": "standard", "color": "#facc15", "emissive": "#eab308", "emissiveIntensity": 0.45, "roughness": 0.5 }
+		"glass": {
+			"type": "physical",
+			"color": "#dbeafe",
+			"roughness": 0.18,
+			"metalness": 0.45,
+			"clearcoat": 0.7,
+			"textureRef": "facade_glass_tower"
+		},
+		"podium": {
+			"type": "standard",
+			"color": "#475569",
+			"roughness": 0.65,
+			"metalness": 0.25,
+			"textureRef": "facade_concrete"
+		},
+		"steel": {
+			"type": "standard",
+			"color": "#334155",
+			"roughness": 0.42,
+			"metalness": 0.7
+		},
+		"beacon": {
+			"type": "standard",
+			"color": "#f87171",
+			"emissive": "#ef4444",
+			"emissiveIntensity": 2.4,
+			"roughness": 0.3
+		},
+		"helipad": {
+			"type": "standard",
+			"color": "#1e293b",
+			"roughness": 0.8
+		},
+		"padRing": {
+			"type": "standard",
+			"color": "#facc15",
+			"emissive": "#eab308",
+			"emissiveIntensity": 0.45,
+			"roughness": 0.5
+		}
 	},
 	"parts": [
-		{ "id": "podium_base", "kind": "box", "dimensions": [1.0, 0.16, 1.0], "position": [0, 0.08, 0], "materialRef": "podium", "castShadow": true, "receiveShadow": true },
-		{ "id": "podium_trim", "kind": "box", "dimensions": [1.02, 0.02, 1.02], "position": [0, 0.165, 0], "materialRef": "steel" },
-		{ "id": "mid_tower", "kind": "box", "dimensions": [0.84, 0.46, 0.84], "position": [0, 0.40, 0], "materialRef": "glass", "castShadow": true, "receiveShadow": true },
-		{ "id": "setback_collar", "kind": "box", "dimensions": [0.86, 0.025, 0.86], "position": [0, 0.64, 0], "materialRef": "steel" },
-		{ "id": "upper_crown", "kind": "box", "dimensions": [0.66, 0.26, 0.66], "position": [0, 0.78, 0], "materialRef": "glass", "castShadow": true, "receiveShadow": true },
-		{ "id": "crown_cap", "kind": "box", "dimensions": [0.68, 0.025, 0.68], "position": [0, 0.92, 0], "materialRef": "steel" },
-		{ "id": "helipad_deck", "kind": "cylinder", "dimensions": [0.22, 0.23, 0.02, 16], "position": [0, 0.94, 0], "materialRef": "helipad" },
-		{ "id": "helipad_ring", "kind": "cylinder", "dimensions": [0.17, 0.17, 0.024, 16], "position": [0, 0.942, 0], "materialRef": "padRing" },
-		{ "id": "spire_mast", "kind": "cylinder", "dimensions": [0.014, 0.028, 0.11, 8], "position": [0.18, 0.97, -0.18], "materialRef": "steel", "castShadow": true },
-		{ "id": "spire_beacon", "kind": "sphere", "dimensions": [0.022, 0.022, 0.022], "radiusSegments": 8, "position": [0.18, 1.03, -0.18], "materialRef": "beacon" }
+		{
+			"id": "podium_base",
+			"kind": "box",
+			"dimensions": [
+				1.0,
+				0.16,
+				1.0
+			],
+			"position": [
+				0,
+				0.08,
+				0
+			],
+			"materialRef": "podium",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "podium_trim",
+			"kind": "box",
+			"dimensions": [
+				1.02,
+				0.02,
+				1.02
+			],
+			"position": [
+				0,
+				0.165,
+				0
+			],
+			"materialRef": "steel"
+		},
+		{
+			"id": "mid_tower",
+			"kind": "box",
+			"dimensions": [
+				0.84,
+				0.46,
+				0.84
+			],
+			"position": [
+				0,
+				0.40,
+				0
+			],
+			"materialRef": "glass",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "setback_collar",
+			"kind": "box",
+			"dimensions": [
+				0.86,
+				0.025,
+				0.86
+			],
+			"position": [
+				0,
+				0.64,
+				0
+			],
+			"materialRef": "steel"
+		},
+		{
+			"id": "upper_crown",
+			"kind": "box",
+			"dimensions": [
+				0.66,
+				0.26,
+				0.66
+			],
+			"position": [
+				0,
+				0.78,
+				0
+			],
+			"materialRef": "glass",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "crown_cap",
+			"kind": "box",
+			"dimensions": [
+				0.68,
+				0.025,
+				0.68
+			],
+			"position": [
+				0,
+				0.92,
+				0
+			],
+			"materialRef": "steel"
+		},
+		{
+			"id": "helipad_deck",
+			"kind": "cylinder",
+			"dimensions": [
+				0.22,
+				0.23,
+				0.02,
+				16
+			],
+			"position": [
+				0,
+				0.94,
+				0
+			],
+			"materialRef": "helipad"
+		},
+		{
+			"id": "helipad_ring",
+			"kind": "cylinder",
+			"dimensions": [
+				0.17,
+				0.17,
+				0.024,
+				16
+			],
+			"position": [
+				0,
+				0.942,
+				0
+			],
+			"materialRef": "padRing"
+		},
+		{
+			"id": "spire_mast",
+			"kind": "cylinder",
+			"dimensions": [
+				0.014,
+				0.028,
+				0.11,
+				8
+			],
+			"position": [
+				0.18,
+				0.97,
+				-0.18
+			],
+			"materialRef": "steel",
+			"castShadow": true
+		},
+		{
+			"id": "spire_beacon",
+			"kind": "sphere",
+			"dimensions": [
+				0.022,
+				0.022,
+				0.022
+			],
+			"radiusSegments": 8,
+			"position": [
+				0.18,
+				1.03,
+				-0.18
+			],
+			"materialRef": "beacon"
+		}
 	]
 }

@@ -216,16 +216,6 @@ class BitWriter {
 		this.buf = new Uint8Array(initialCap);
 	}
 
-	private ensure(extraBytes: number): void {
-		const needed = this.bytePos + extraBytes;
-		if (needed <= this.buf.length) return;
-		let nextCap = this.buf.length * 2;
-		while (nextCap < needed) nextCap *= 2;
-		const next = new Uint8Array(nextCap);
-		next.set(this.buf);
-		this.buf = next;
-	}
-
 	public writeBits(val: number, nbits: number): void {
 		if (nbits <= 0) return;
 		const masked = val & ((1 << nbits) - 1);
@@ -248,6 +238,16 @@ class BitWriter {
 		}
 		return this.buf.slice(0, this.bytePos);
 	}
+
+	private ensure(extraBytes: number): void {
+		const needed = this.bytePos + extraBytes;
+		if (needed <= this.buf.length) return;
+		let nextCap = this.buf.length * 2;
+		while (nextCap < needed) nextCap *= 2;
+		const next = new Uint8Array(nextCap);
+		next.set(this.buf);
+		this.buf = next;
+	}
 }
 
 class BitReader {
@@ -261,13 +261,6 @@ class BitReader {
 		this.data = data;
 		this.bytePos = startOffset;
 		this.end = endOffset;
-	}
-
-	private refill(minBits: number): void {
-		while (this.bitCount < minBits && this.bytePos < this.end) {
-			this.bitBuf = (this.bitBuf << 8) | this.data[this.bytePos++];
-			this.bitCount += 8;
-		}
 	}
 
 	public readBits(nbits: number): number {
@@ -294,6 +287,13 @@ class BitReader {
 		const bit = (this.bitBuf >>> this.bitCount) & 1;
 		this.bitBuf &= (1 << this.bitCount) - 1;
 		return bit;
+	}
+
+	private refill(minBits: number): void {
+		while (this.bitCount < minBits && this.bytePos < this.end) {
+			this.bitBuf = (this.bitBuf << 8) | this.data[this.bytePos++];
+			this.bitCount += 8;
+		}
 	}
 }
 

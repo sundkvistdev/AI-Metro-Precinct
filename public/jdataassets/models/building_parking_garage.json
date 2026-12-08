@@ -2,24 +2,215 @@
 	"format": "jdata-model-v2",
 	"id": "building_parking_garage",
 	"seed": 920104,
-	"flags": { "category": "building", "collidable": true, "castShadow": true, "receiveShadow": true },
+	"flags": {
+		"category": "building",
+		"collidable": true,
+		"castShadow": true,
+		"receiveShadow": true
+	},
 	"materials": {
-		"concrete": { "type": "standard", "color": "#94a3b8", "roughness": 0.85, "textureRef": "roughness_concrete" },
-		"deckDark": { "type": "standard", "color": "#334155", "roughness": 0.9 },
-		"stairCore": { "type": "standard", "color": "#475569", "roughness": 0.72, "textureRef": "facade_concrete" },
-		"stripe": { "type": "standard", "color": "#eab308", "roughness": 0.5 }
+		"concrete": {
+			"type": "standard",
+			"color": "#94a3b8",
+			"roughness": 0.85,
+			"textureRef": "roughness_concrete"
+		},
+		"deckDark": {
+			"type": "standard",
+			"color": "#334155",
+			"roughness": 0.9
+		},
+		"stairCore": {
+			"type": "standard",
+			"color": "#475569",
+			"roughness": 0.72,
+			"textureRef": "facade_concrete"
+		},
+		"stripe": {
+			"type": "standard",
+			"color": "#eab308",
+			"roughness": 0.5
+		}
 	},
 	"parts": [
-		{ "id": "deck_0", "kind": "box", "dimensions": [1.0, 0.06, 1.0], "position": [0, 0.03, 0], "materialRef": "deckDark", "receiveShadow": true },
-		{ "id": "deck_1", "kind": "box", "dimensions": [0.98, 0.08, 0.98], "position": [0, 0.27, 0], "materialRef": "concrete", "castShadow": true, "receiveShadow": true },
-		{ "id": "deck_2", "kind": "box", "dimensions": [0.98, 0.08, 0.98], "position": [0, 0.51, 0], "materialRef": "concrete", "castShadow": true, "receiveShadow": true },
-		{ "id": "deck_3", "kind": "box", "dimensions": [0.98, 0.08, 0.98], "position": [0, 0.75, 0], "materialRef": "concrete", "castShadow": true, "receiveShadow": true },
-		{ "id": "deck_4", "kind": "box", "dimensions": [0.98, 0.08, 0.98], "position": [0, 0.96, 0], "materialRef": "concrete", "castShadow": true, "receiveShadow": true },
-		{ "id": "col_fl", "kind": "box", "dimensions": [0.09, 0.98, 0.09], "position": [-0.45, 0.49, 0.45], "materialRef": "concrete", "castShadow": true },
-		{ "id": "col_fr", "kind": "box", "dimensions": [0.09, 0.98, 0.09], "position": [0.45, 0.49, 0.45], "materialRef": "concrete", "castShadow": true },
-		{ "id": "col_bl", "kind": "box", "dimensions": [0.09, 0.98, 0.09], "position": [-0.45, 0.49, -0.45], "materialRef": "concrete", "castShadow": true },
-		{ "id": "col_br", "kind": "box", "dimensions": [0.09, 0.98, 0.09], "position": [0.45, 0.49, -0.45], "materialRef": "concrete", "castShadow": true },
-		{ "id": "stair_core", "kind": "box", "dimensions": [0.22, 1.0, 0.24], "position": [-0.41, 0.50, -0.39], "materialRef": "stairCore", "castShadow": true },
-		{ "id": "accent_band", "kind": "box", "dimensions": [1.0, 0.03, 1.0], "position": [0, 0.99, 0], "materialRef": "stripe" }
+		{
+			"id": "deck_0",
+			"kind": "box",
+			"dimensions": [
+				1.0,
+				0.06,
+				1.0
+			],
+			"position": [
+				0,
+				0.03,
+				0
+			],
+			"materialRef": "deckDark",
+			"receiveShadow": true
+		},
+		{
+			"id": "deck_1",
+			"kind": "box",
+			"dimensions": [
+				0.98,
+				0.08,
+				0.98
+			],
+			"position": [
+				0,
+				0.27,
+				0
+			],
+			"materialRef": "concrete",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "deck_2",
+			"kind": "box",
+			"dimensions": [
+				0.98,
+				0.08,
+				0.98
+			],
+			"position": [
+				0,
+				0.51,
+				0
+			],
+			"materialRef": "concrete",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "deck_3",
+			"kind": "box",
+			"dimensions": [
+				0.98,
+				0.08,
+				0.98
+			],
+			"position": [
+				0,
+				0.75,
+				0
+			],
+			"materialRef": "concrete",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "deck_4",
+			"kind": "box",
+			"dimensions": [
+				0.98,
+				0.08,
+				0.98
+			],
+			"position": [
+				0,
+				0.96,
+				0
+			],
+			"materialRef": "concrete",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "col_fl",
+			"kind": "box",
+			"dimensions": [
+				0.09,
+				0.98,
+				0.09
+			],
+			"position": [
+				-0.45,
+				0.49,
+				0.45
+			],
+			"materialRef": "concrete",
+			"castShadow": true
+		},
+		{
+			"id": "col_fr",
+			"kind": "box",
+			"dimensions": [
+				0.09,
+				0.98,
+				0.09
+			],
+			"position": [
+				0.45,
+				0.49,
+				0.45
+			],
+			"materialRef": "concrete",
+			"castShadow": true
+		},
+		{
+			"id": "col_bl",
+			"kind": "box",
+			"dimensions": [
+				0.09,
+				0.98,
+				0.09
+			],
+			"position": [
+				-0.45,
+				0.49,
+				-0.45
+			],
+			"materialRef": "concrete",
+			"castShadow": true
+		},
+		{
+			"id": "col_br",
+			"kind": "box",
+			"dimensions": [
+				0.09,
+				0.98,
+				0.09
+			],
+			"position": [
+				0.45,
+				0.49,
+				-0.45
+			],
+			"materialRef": "concrete",
+			"castShadow": true
+		},
+		{
+			"id": "stair_core",
+			"kind": "box",
+			"dimensions": [
+				0.22,
+				1.0,
+				0.24
+			],
+			"position": [
+				-0.41,
+				0.50,
+				-0.39
+			],
+			"materialRef": "stairCore",
+			"castShadow": true
+		},
+		{
+			"id": "accent_band",
+			"kind": "box",
+			"dimensions": [
+				1.0,
+				0.03,
+				1.0
+			],
+			"position": [
+				0,
+				0.99,
+				0
+			],
+			"materialRef": "stripe"
+		}
 	]
 }

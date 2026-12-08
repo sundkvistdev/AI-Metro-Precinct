@@ -1,419 +1,419 @@
 {
-  "format": "jdata-anim-v1",
-  "id": "humanoid_core",
-  "clips": {
-    "arrest_cuff": {
-      "id": "arrest_cuff",
-      "duration": 1.35,
-      "loop": true,
-      "blendIn": 12,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.34,
-            "torsoYaw": -0.14,
-            "torsoYOffset": -0.06,
-            "leftArmX": -0.95,
-            "leftArmZ": -0.22,
-            "rightArmX": -1.05,
-            "rightArmZ": 0.22,
-            "leftLegX": 0.16,
-            "rightLegX": -0.18,
-            "headPitch": 0.25,
-            "headYaw": -0.08
-          }
-        },
-        {
-          "t": 0.48,
-          "pose": {
-            "torsoPitch": 0.42,
-            "torsoYaw": 0.12,
-            "torsoYOffset": -0.08,
-            "leftArmX": -1.18,
-            "leftArmZ": -0.34,
-            "rightArmX": -1.24,
-            "rightArmZ": 0.34,
-            "leftLegX": 0.12,
-            "rightLegX": -0.14,
-            "headPitch": 0.32,
-            "headYaw": 0.06
-          }
-        },
-        {
-          "t": 0.95,
-          "pose": {
-            "torsoPitch": 0.36,
-            "torsoYaw": -0.04,
-            "torsoYOffset": -0.05,
-            "leftArmX": -1.02,
-            "leftArmZ": -0.28,
-            "rightArmX": -1.08,
-            "rightArmZ": 0.28,
-            "leftLegX": 0.15,
-            "rightLegX": -0.15,
-            "headPitch": 0.24,
-            "headYaw": 0.0
-          }
-        },
-        {
-          "t": 1.35,
-          "pose": {
-            "torsoPitch": 0.34,
-            "torsoYaw": -0.14,
-            "torsoYOffset": -0.06,
-            "leftArmX": -0.95,
-            "leftArmZ": -0.22,
-            "rightArmX": -1.05,
-            "rightArmZ": 0.22,
-            "leftLegX": 0.16,
-            "rightLegX": -0.18,
-            "headPitch": 0.25,
-            "headYaw": -0.08
-          }
-        }
-      ]
-    },
-    "cuffed_idle": {
-      "id": "cuffed_idle",
-      "duration": 2.4,
-      "loop": true,
-      "blendIn": 10,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.12,
-            "torsoYaw": 0.0,
-            "leftArmX": 0.42,
-            "leftArmZ": -0.32,
-            "rightArmX": 0.42,
-            "rightArmZ": 0.32,
-            "leftLegX": 0.04,
-            "rightLegX": -0.04,
-            "headPitch": 0.22,
-            "headYaw": -0.16
-          }
-        },
-        {
-          "t": 1.2,
-          "pose": {
-            "torsoPitch": 0.15,
-            "torsoYaw": 0.05,
-            "leftArmX": 0.44,
-            "leftArmZ": -0.34,
-            "rightArmX": 0.44,
-            "rightArmZ": 0.34,
-            "leftLegX": -0.03,
-            "rightLegX": 0.03,
-            "headPitch": 0.28,
-            "headYaw": 0.18
-          }
-        },
-        {
-          "t": 2.4,
-          "pose": {
-            "torsoPitch": 0.12,
-            "torsoYaw": 0.0,
-            "leftArmX": 0.42,
-            "leftArmZ": -0.32,
-            "rightArmX": 0.42,
-            "rightArmZ": 0.32,
-            "leftLegX": 0.04,
-            "rightLegX": -0.04,
-            "headPitch": 0.22,
-            "headYaw": -0.16
-          }
-        }
-      ]
-    },
-    "cuffed_walk": {
-      "id": "cuffed_walk",
-      "duration": 0.9,
-      "loop": true,
-      "blendIn": 12,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.14,
-            "torsoYOffset": 0.01,
-            "leftArmX": 0.45,
-            "leftArmZ": -0.33,
-            "rightArmX": 0.45,
-            "rightArmZ": 0.33,
-            "leftLegX": 0.42,
-            "rightLegX": -0.42,
-            "headPitch": 0.2
-          }
-        },
-        {
-          "t": 0.45,
-          "pose": {
-            "torsoPitch": 0.14,
-            "torsoYOffset": 0.03,
-            "leftArmX": 0.45,
-            "leftArmZ": -0.33,
-            "rightArmX": 0.45,
-            "rightArmZ": 0.33,
-            "leftLegX": -0.42,
-            "rightLegX": 0.42,
-            "headPitch": 0.2
-          }
-        },
-        {
-          "t": 0.9,
-          "pose": {
-            "torsoPitch": 0.14,
-            "torsoYOffset": 0.01,
-            "leftArmX": 0.45,
-            "leftArmZ": -0.33,
-            "rightArmX": 0.45,
-            "rightArmZ": 0.33,
-            "leftLegX": 0.42,
-            "rightLegX": -0.42,
-            "headPitch": 0.2
-          }
-        }
-      ]
-    },
-    "cuffed_seated": {
-      "id": "cuffed_seated",
-      "duration": 2.0,
-      "loop": true,
-      "blendIn": 16,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.14,
-            "leftArmX": 0.38,
-            "leftArmZ": -0.3,
-            "rightArmX": 0.38,
-            "rightArmZ": 0.3,
-            "leftLegX": -1.48,
-            "rightLegX": -1.48,
-            "headPitch": 0.18,
-            "headYaw": -0.1
-          }
-        },
-        {
-          "t": 1.0,
-          "pose": {
-            "torsoPitch": 0.18,
-            "leftArmX": 0.38,
-            "leftArmZ": -0.3,
-            "rightArmX": 0.38,
-            "rightArmZ": 0.3,
-            "leftLegX": -1.48,
-            "rightLegX": -1.48,
-            "headPitch": 0.22,
-            "headYaw": 0.1
-          }
-        },
-        {
-          "t": 2.0,
-          "pose": {
-            "torsoPitch": 0.14,
-            "leftArmX": 0.38,
-            "leftArmZ": -0.3,
-            "rightArmX": 0.38,
-            "rightArmZ": 0.3,
-            "leftLegX": -1.48,
-            "rightLegX": -1.48,
-            "headPitch": 0.18,
-            "headYaw": -0.1
-          }
-        }
-      ]
-    },
-    "surrender_hands": {
-      "id": "surrender_hands",
-      "duration": 1.8,
-      "loop": true,
-      "blendIn": 10,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": -0.05,
-            "leftArmX": -2.72,
-            "leftArmZ": 0.26,
-            "rightArmX": -2.72,
-            "rightArmZ": -0.26,
-            "leftLegX": 0.05,
-            "rightLegX": -0.05,
-            "headPitch": 0.14,
-            "headYaw": -0.18
-          }
-        },
-        {
-          "t": 0.9,
-          "pose": {
-            "torsoPitch": -0.03,
-            "leftArmX": -2.64,
-            "leftArmZ": 0.3,
-            "rightArmX": -2.64,
-            "rightArmZ": -0.3,
-            "leftLegX": 0.05,
-            "rightLegX": -0.05,
-            "headPitch": 0.18,
-            "headYaw": 0.18
-          }
-        },
-        {
-          "t": 1.8,
-          "pose": {
-            "torsoPitch": -0.05,
-            "leftArmX": -2.72,
-            "leftArmZ": 0.26,
-            "rightArmX": -2.72,
-            "rightArmZ": -0.26,
-            "leftLegX": 0.05,
-            "rightLegX": -0.05,
-            "headPitch": 0.14,
-            "headYaw": -0.18
-          }
-        }
-      ]
-    },
-    "investigate_sweep": {
-      "id": "investigate_sweep",
-      "duration": 2.4,
-      "loop": true,
-      "blendIn": 9,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.26,
-            "torsoYaw": -0.32,
-            "torsoYOffset": -0.08,
-            "leftArmX": -0.75,
-            "leftArmZ": 0.18,
-            "rightArmX": -0.45,
-            "rightArmZ": -0.12,
-            "headPitch": 0.35,
-            "headYaw": -0.42
-          }
-        },
-        {
-          "t": 1.2,
-          "pose": {
-            "torsoPitch": 0.28,
-            "torsoYaw": 0.32,
-            "torsoYOffset": -0.09,
-            "leftArmX": -0.55,
-            "leftArmZ": 0.12,
-            "rightArmX": -0.85,
-            "rightArmZ": -0.18,
-            "headPitch": 0.32,
-            "headYaw": 0.42
-          }
-        },
-        {
-          "t": 2.4,
-          "pose": {
-            "torsoPitch": 0.26,
-            "torsoYaw": -0.32,
-            "torsoYOffset": -0.08,
-            "leftArmX": -0.75,
-            "leftArmZ": 0.18,
-            "rightArmX": -0.45,
-            "rightArmZ": -0.12,
-            "headPitch": 0.35,
-            "headYaw": -0.42
-          }
-        }
-      ]
-    },
-    "search_scan": {
-      "id": "search_scan",
-      "duration": 2.0,
-      "loop": true,
-      "blendIn": 10,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.12,
-            "torsoYaw": -0.28,
-            "leftArmX": -0.72,
-            "leftArmZ": -0.22,
-            "rightArmX": -0.92,
-            "rightArmZ": 0.22,
-            "headPitch": 0.05,
-            "headYaw": -0.52
-          }
-        },
-        {
-          "t": 1.0,
-          "pose": {
-            "torsoPitch": 0.12,
-            "torsoYaw": 0.28,
-            "leftArmX": -0.72,
-            "leftArmZ": -0.22,
-            "rightArmX": -0.92,
-            "rightArmZ": 0.22,
-            "headPitch": 0.05,
-            "headYaw": 0.52
-          }
-        },
-        {
-          "t": 2.0,
-          "pose": {
-            "torsoPitch": 0.12,
-            "torsoYaw": -0.28,
-            "leftArmX": -0.72,
-            "leftArmZ": -0.22,
-            "rightArmX": -0.92,
-            "rightArmZ": 0.22,
-            "headPitch": 0.05,
-            "headYaw": -0.52
-          }
-        }
-      ]
-    },
-    "melee_strike": {
-      "id": "melee_strike",
-      "duration": 0.58,
-      "loop": true,
-      "blendIn": 18,
-      "keyframes": [
-        {
-          "t": 0.0,
-          "pose": {
-            "torsoPitch": 0.08,
-            "torsoYaw": 0.45,
-            "leftArmX": -0.5,
-            "rightArmX": -2.15,
-            "rightArmZ": -0.25,
-            "headYaw": -0.2
-          }
-        },
-        {
-          "t": 0.24,
-          "pose": {
-            "torsoPitch": 0.34,
-            "torsoYaw": -0.52,
-            "leftArmX": -0.3,
-            "rightArmX": -0.45,
-            "rightArmZ": 0.35,
-            "headYaw": 0.15
-          }
-        },
-        {
-          "t": 0.58,
-          "pose": {
-            "torsoPitch": 0.08,
-            "torsoYaw": 0.45,
-            "leftArmX": -0.5,
-            "rightArmX": -2.15,
-            "rightArmZ": -0.25,
-            "headYaw": -0.2
-          }
-        }
-      ]
-    }
-  }
+	"format": "jdata-anim-v1",
+	"id": "humanoid_core",
+	"clips": {
+		"arrest_cuff": {
+			"id": "arrest_cuff",
+			"duration": 1.35,
+			"loop": true,
+			"blendIn": 12,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.34,
+						"torsoYaw": -0.14,
+						"torsoYOffset": -0.06,
+						"leftArmX": -0.95,
+						"leftArmZ": -0.22,
+						"rightArmX": -1.05,
+						"rightArmZ": 0.22,
+						"leftLegX": 0.16,
+						"rightLegX": -0.18,
+						"headPitch": 0.25,
+						"headYaw": -0.08
+					}
+				},
+				{
+					"t": 0.48,
+					"pose": {
+						"torsoPitch": 0.42,
+						"torsoYaw": 0.12,
+						"torsoYOffset": -0.08,
+						"leftArmX": -1.18,
+						"leftArmZ": -0.34,
+						"rightArmX": -1.24,
+						"rightArmZ": 0.34,
+						"leftLegX": 0.12,
+						"rightLegX": -0.14,
+						"headPitch": 0.32,
+						"headYaw": 0.06
+					}
+				},
+				{
+					"t": 0.95,
+					"pose": {
+						"torsoPitch": 0.36,
+						"torsoYaw": -0.04,
+						"torsoYOffset": -0.05,
+						"leftArmX": -1.02,
+						"leftArmZ": -0.28,
+						"rightArmX": -1.08,
+						"rightArmZ": 0.28,
+						"leftLegX": 0.15,
+						"rightLegX": -0.15,
+						"headPitch": 0.24,
+						"headYaw": 0.0
+					}
+				},
+				{
+					"t": 1.35,
+					"pose": {
+						"torsoPitch": 0.34,
+						"torsoYaw": -0.14,
+						"torsoYOffset": -0.06,
+						"leftArmX": -0.95,
+						"leftArmZ": -0.22,
+						"rightArmX": -1.05,
+						"rightArmZ": 0.22,
+						"leftLegX": 0.16,
+						"rightLegX": -0.18,
+						"headPitch": 0.25,
+						"headYaw": -0.08
+					}
+				}
+			]
+		},
+		"cuffed_idle": {
+			"id": "cuffed_idle",
+			"duration": 2.4,
+			"loop": true,
+			"blendIn": 10,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.12,
+						"torsoYaw": 0.0,
+						"leftArmX": 0.42,
+						"leftArmZ": -0.32,
+						"rightArmX": 0.42,
+						"rightArmZ": 0.32,
+						"leftLegX": 0.04,
+						"rightLegX": -0.04,
+						"headPitch": 0.22,
+						"headYaw": -0.16
+					}
+				},
+				{
+					"t": 1.2,
+					"pose": {
+						"torsoPitch": 0.15,
+						"torsoYaw": 0.05,
+						"leftArmX": 0.44,
+						"leftArmZ": -0.34,
+						"rightArmX": 0.44,
+						"rightArmZ": 0.34,
+						"leftLegX": -0.03,
+						"rightLegX": 0.03,
+						"headPitch": 0.28,
+						"headYaw": 0.18
+					}
+				},
+				{
+					"t": 2.4,
+					"pose": {
+						"torsoPitch": 0.12,
+						"torsoYaw": 0.0,
+						"leftArmX": 0.42,
+						"leftArmZ": -0.32,
+						"rightArmX": 0.42,
+						"rightArmZ": 0.32,
+						"leftLegX": 0.04,
+						"rightLegX": -0.04,
+						"headPitch": 0.22,
+						"headYaw": -0.16
+					}
+				}
+			]
+		},
+		"cuffed_walk": {
+			"id": "cuffed_walk",
+			"duration": 0.9,
+			"loop": true,
+			"blendIn": 12,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.14,
+						"torsoYOffset": 0.01,
+						"leftArmX": 0.45,
+						"leftArmZ": -0.33,
+						"rightArmX": 0.45,
+						"rightArmZ": 0.33,
+						"leftLegX": 0.42,
+						"rightLegX": -0.42,
+						"headPitch": 0.2
+					}
+				},
+				{
+					"t": 0.45,
+					"pose": {
+						"torsoPitch": 0.14,
+						"torsoYOffset": 0.03,
+						"leftArmX": 0.45,
+						"leftArmZ": -0.33,
+						"rightArmX": 0.45,
+						"rightArmZ": 0.33,
+						"leftLegX": -0.42,
+						"rightLegX": 0.42,
+						"headPitch": 0.2
+					}
+				},
+				{
+					"t": 0.9,
+					"pose": {
+						"torsoPitch": 0.14,
+						"torsoYOffset": 0.01,
+						"leftArmX": 0.45,
+						"leftArmZ": -0.33,
+						"rightArmX": 0.45,
+						"rightArmZ": 0.33,
+						"leftLegX": 0.42,
+						"rightLegX": -0.42,
+						"headPitch": 0.2
+					}
+				}
+			]
+		},
+		"cuffed_seated": {
+			"id": "cuffed_seated",
+			"duration": 2.0,
+			"loop": true,
+			"blendIn": 16,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.14,
+						"leftArmX": 0.38,
+						"leftArmZ": -0.3,
+						"rightArmX": 0.38,
+						"rightArmZ": 0.3,
+						"leftLegX": -1.48,
+						"rightLegX": -1.48,
+						"headPitch": 0.18,
+						"headYaw": -0.1
+					}
+				},
+				{
+					"t": 1.0,
+					"pose": {
+						"torsoPitch": 0.18,
+						"leftArmX": 0.38,
+						"leftArmZ": -0.3,
+						"rightArmX": 0.38,
+						"rightArmZ": 0.3,
+						"leftLegX": -1.48,
+						"rightLegX": -1.48,
+						"headPitch": 0.22,
+						"headYaw": 0.1
+					}
+				},
+				{
+					"t": 2.0,
+					"pose": {
+						"torsoPitch": 0.14,
+						"leftArmX": 0.38,
+						"leftArmZ": -0.3,
+						"rightArmX": 0.38,
+						"rightArmZ": 0.3,
+						"leftLegX": -1.48,
+						"rightLegX": -1.48,
+						"headPitch": 0.18,
+						"headYaw": -0.1
+					}
+				}
+			]
+		},
+		"surrender_hands": {
+			"id": "surrender_hands",
+			"duration": 1.8,
+			"loop": true,
+			"blendIn": 10,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": -0.05,
+						"leftArmX": -2.72,
+						"leftArmZ": 0.26,
+						"rightArmX": -2.72,
+						"rightArmZ": -0.26,
+						"leftLegX": 0.05,
+						"rightLegX": -0.05,
+						"headPitch": 0.14,
+						"headYaw": -0.18
+					}
+				},
+				{
+					"t": 0.9,
+					"pose": {
+						"torsoPitch": -0.03,
+						"leftArmX": -2.64,
+						"leftArmZ": 0.3,
+						"rightArmX": -2.64,
+						"rightArmZ": -0.3,
+						"leftLegX": 0.05,
+						"rightLegX": -0.05,
+						"headPitch": 0.18,
+						"headYaw": 0.18
+					}
+				},
+				{
+					"t": 1.8,
+					"pose": {
+						"torsoPitch": -0.05,
+						"leftArmX": -2.72,
+						"leftArmZ": 0.26,
+						"rightArmX": -2.72,
+						"rightArmZ": -0.26,
+						"leftLegX": 0.05,
+						"rightLegX": -0.05,
+						"headPitch": 0.14,
+						"headYaw": -0.18
+					}
+				}
+			]
+		},
+		"investigate_sweep": {
+			"id": "investigate_sweep",
+			"duration": 2.4,
+			"loop": true,
+			"blendIn": 9,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.26,
+						"torsoYaw": -0.32,
+						"torsoYOffset": -0.08,
+						"leftArmX": -0.75,
+						"leftArmZ": 0.18,
+						"rightArmX": -0.45,
+						"rightArmZ": -0.12,
+						"headPitch": 0.35,
+						"headYaw": -0.42
+					}
+				},
+				{
+					"t": 1.2,
+					"pose": {
+						"torsoPitch": 0.28,
+						"torsoYaw": 0.32,
+						"torsoYOffset": -0.09,
+						"leftArmX": -0.55,
+						"leftArmZ": 0.12,
+						"rightArmX": -0.85,
+						"rightArmZ": -0.18,
+						"headPitch": 0.32,
+						"headYaw": 0.42
+					}
+				},
+				{
+					"t": 2.4,
+					"pose": {
+						"torsoPitch": 0.26,
+						"torsoYaw": -0.32,
+						"torsoYOffset": -0.08,
+						"leftArmX": -0.75,
+						"leftArmZ": 0.18,
+						"rightArmX": -0.45,
+						"rightArmZ": -0.12,
+						"headPitch": 0.35,
+						"headYaw": -0.42
+					}
+				}
+			]
+		},
+		"search_scan": {
+			"id": "search_scan",
+			"duration": 2.0,
+			"loop": true,
+			"blendIn": 10,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.12,
+						"torsoYaw": -0.28,
+						"leftArmX": -0.72,
+						"leftArmZ": -0.22,
+						"rightArmX": -0.92,
+						"rightArmZ": 0.22,
+						"headPitch": 0.05,
+						"headYaw": -0.52
+					}
+				},
+				{
+					"t": 1.0,
+					"pose": {
+						"torsoPitch": 0.12,
+						"torsoYaw": 0.28,
+						"leftArmX": -0.72,
+						"leftArmZ": -0.22,
+						"rightArmX": -0.92,
+						"rightArmZ": 0.22,
+						"headPitch": 0.05,
+						"headYaw": 0.52
+					}
+				},
+				{
+					"t": 2.0,
+					"pose": {
+						"torsoPitch": 0.12,
+						"torsoYaw": -0.28,
+						"leftArmX": -0.72,
+						"leftArmZ": -0.22,
+						"rightArmX": -0.92,
+						"rightArmZ": 0.22,
+						"headPitch": 0.05,
+						"headYaw": -0.52
+					}
+				}
+			]
+		},
+		"melee_strike": {
+			"id": "melee_strike",
+			"duration": 0.58,
+			"loop": true,
+			"blendIn": 18,
+			"keyframes": [
+				{
+					"t": 0.0,
+					"pose": {
+						"torsoPitch": 0.08,
+						"torsoYaw": 0.45,
+						"leftArmX": -0.5,
+						"rightArmX": -2.15,
+						"rightArmZ": -0.25,
+						"headYaw": -0.2
+					}
+				},
+				{
+					"t": 0.24,
+					"pose": {
+						"torsoPitch": 0.34,
+						"torsoYaw": -0.52,
+						"leftArmX": -0.3,
+						"rightArmX": -0.45,
+						"rightArmZ": 0.35,
+						"headYaw": 0.15
+					}
+				},
+				{
+					"t": 0.58,
+					"pose": {
+						"torsoPitch": 0.08,
+						"torsoYaw": 0.45,
+						"leftArmX": -0.5,
+						"rightArmX": -2.15,
+						"rightArmZ": -0.25,
+						"headYaw": -0.2
+					}
+				}
+			]
+		}
+	}
 }

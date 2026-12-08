@@ -9,7 +9,11 @@ import type {
 	SeatPartSpec,
 } from "../assets/assetTypes.ts";
 import HuffmanCodec from "./HuffmanCodec.mts";
-import { tessellateModelParts, type TessellatedGeometryData, type TessellatedMeshNode } from "./proceduralMeshTessellator.mts";
+import {
+	type TessellatedGeometryData,
+	type TessellatedMeshNode,
+	tessellateModelParts,
+} from "./proceduralMeshTessellator.mts";
 
 const BOBJ_MAGIC = [0x42, 0x4f, 0x42, 0x4a]; // "BOBJ"
 const BOBJ_VERSION = 1;
@@ -46,17 +50,6 @@ class BinaryWriter {
 
 	constructor(initialCapacity = 4096) {
 		this.buf = new Uint8Array(initialCapacity);
-		this.view = new DataView(this.buf.buffer);
-	}
-
-	private ensure(extra: number): void {
-		const needed = this.pos + extra;
-		if (needed <= this.buf.length) return;
-		let newCap = this.buf.length * 2;
-		while (newCap < needed) newCap *= 2;
-		const next = new Uint8Array(newCap);
-		next.set(this.buf);
-		this.buf = next;
 		this.view = new DataView(this.buf.buffer);
 	}
 
@@ -97,6 +90,17 @@ class BinaryWriter {
 
 	public finish(): Uint8Array {
 		return this.buf.slice(0, this.pos);
+	}
+
+	private ensure(extra: number): void {
+		const needed = this.pos + extra;
+		if (needed <= this.buf.length) return;
+		let newCap = this.buf.length * 2;
+		while (newCap < needed) newCap *= 2;
+		const next = new Uint8Array(newCap);
+		next.set(this.buf);
+		this.buf = next;
+		this.view = new DataView(this.buf.buffer);
 	}
 }
 

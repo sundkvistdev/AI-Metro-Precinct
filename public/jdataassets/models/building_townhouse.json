@@ -2,20 +2,147 @@
 	"format": "jdata-model-v2",
 	"id": "building_townhouse",
 	"seed": 920106,
-	"flags": { "category": "building", "collidable": true, "castShadow": true, "receiveShadow": true },
+	"flags": {
+		"category": "building",
+		"collidable": true,
+		"castShadow": true,
+		"receiveShadow": true
+	},
 	"materials": {
-		"brick": { "type": "standard", "color": "#f1f5f9", "roughness": 0.78, "textureRef": "facade_townhouse" },
-		"stoop": { "type": "standard", "color": "#94a3b8", "roughness": 0.85 },
-		"mansard": { "type": "standard", "color": "#1e293b", "roughness": 0.68 },
-		"chimney": { "type": "standard", "color": "#7f1d1d", "roughness": 0.82 }
+		"brick": {
+			"type": "standard",
+			"color": "#f1f5f9",
+			"roughness": 0.78,
+			"textureRef": "facade_townhouse"
+		},
+		"stoop": {
+			"type": "standard",
+			"color": "#94a3b8",
+			"roughness": 0.85
+		},
+		"mansard": {
+			"type": "standard",
+			"color": "#1e293b",
+			"roughness": 0.68
+		},
+		"chimney": {
+			"type": "standard",
+			"color": "#7f1d1d",
+			"roughness": 0.82
+		}
 	},
 	"parts": [
-		{ "id": "brownstone_body", "kind": "box", "dimensions": [1.0, 0.76, 0.92], "position": [0, 0.38, -0.04], "materialRef": "brick", "castShadow": true, "receiveShadow": true },
-		{ "id": "cornice", "kind": "box", "dimensions": [1.04, 0.04, 0.96], "position": [0, 0.78, -0.04], "materialRef": "stoop" },
-		{ "id": "mansard_roof", "kind": "box", "dimensions": [0.90, 0.16, 0.82], "position": [0, 0.88, -0.04], "materialRef": "mansard", "castShadow": true },
-		{ "id": "stoop_l", "kind": "box", "dimensions": [0.22, 0.16, 0.14], "position": [-0.28, 0.08, 0.45], "materialRef": "stoop", "castShadow": true },
-		{ "id": "stoop_r", "kind": "box", "dimensions": [0.22, 0.16, 0.14], "position": [0.28, 0.08, 0.45], "materialRef": "stoop", "castShadow": true },
-		{ "id": "chimney_1", "kind": "box", "dimensions": [0.10, 0.16, 0.10], "position": [-0.30, 0.96, -0.22], "materialRef": "chimney", "castShadow": true },
-		{ "id": "chimney_2", "kind": "box", "dimensions": [0.10, 0.16, 0.10], "position": [0.30, 0.96, -0.22], "materialRef": "chimney", "castShadow": true }
+		{
+			"id": "brownstone_body",
+			"kind": "box",
+			"dimensions": [
+				1.0,
+				0.76,
+				0.92
+			],
+			"position": [
+				0,
+				0.38,
+				-0.04
+			],
+			"materialRef": "brick",
+			"castShadow": true,
+			"receiveShadow": true
+		},
+		{
+			"id": "cornice",
+			"kind": "box",
+			"dimensions": [
+				1.04,
+				0.04,
+				0.96
+			],
+			"position": [
+				0,
+				0.78,
+				-0.04
+			],
+			"materialRef": "stoop"
+		},
+		{
+			"id": "mansard_roof",
+			"kind": "box",
+			"dimensions": [
+				0.90,
+				0.16,
+				0.82
+			],
+			"position": [
+				0,
+				0.88,
+				-0.04
+			],
+			"materialRef": "mansard",
+			"castShadow": true
+		},
+		{
+			"id": "stoop_l",
+			"kind": "box",
+			"dimensions": [
+				0.22,
+				0.16,
+				0.14
+			],
+			"position": [
+				-0.28,
+				0.08,
+				0.45
+			],
+			"materialRef": "stoop",
+			"castShadow": true
+		},
+		{
+			"id": "stoop_r",
+			"kind": "box",
+			"dimensions": [
+				0.22,
+				0.16,
+				0.14
+			],
+			"position": [
+				0.28,
+				0.08,
+				0.45
+			],
+			"materialRef": "stoop",
+			"castShadow": true
+		},
+		{
+			"id": "chimney_1",
+			"kind": "box",
+			"dimensions": [
+				0.10,
+				0.16,
+				0.10
+			],
+			"position": [
+				-0.30,
+				0.96,
+				-0.22
+			],
+			"materialRef": "chimney",
+			"castShadow": true
+		},
+		{
+			"id": "chimney_2",
+			"kind": "box",
+			"dimensions": [
+				0.10,
+				0.16,
+				0.10
+			],
+			"position": [
+				0.30,
+				0.96,
+				-0.22
+			],
+			"materialRef": "chimney",
+			"castShadow": true
+		}
 	]
 }

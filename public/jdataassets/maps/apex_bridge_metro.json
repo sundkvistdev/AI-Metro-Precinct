@@ -4,7 +4,9 @@
 	"version": "1.6.0",
 	"name": "Apex Bridge & Midtown",
 	"description": "Multi-lane avenues, elevated highway overpass bridge, medical campus, civic dome, townhouses, and industrial depot",
-	"bounds": { "halfSize": 230 },
+	"bounds": {
+		"halfSize": 230
+	},
 	"surfaceHeights": {
 		"terrain": 0.0,
 		"road": 0.035,
@@ -15,10 +17,23 @@
 	"trafficCount": 18,
 	"pedestrianCount": 36,
 	"defaultWeather": "CLEAR",
-	"treePalette": ["#3d6b41", "#4a7c44", "#2f5a38", "#568247"],
+	"treePalette": [
+		"#3d6b41",
+		"#4a7c44",
+		"#2f5a38",
+		"#568247"
+	],
 	"cameraOverview": {
-		"pos": [-155, 76, 130],
-		"target": [15, 2, -5]
+		"pos": [
+			-155,
+			76,
+			130
+		],
+		"target": [
+			15,
+			2,
+			-5
+		]
 	},
 	"precinctDoors": {
 		"x": -131.3,
@@ -27,7 +42,10 @@
 		"rotationY": 1.5707963
 	},
 	"stationExit": {
-		"apronPoint": [-115, -38]
+		"apronPoint": [
+			-115,
+			-38
+		]
 	},
 	"stationBays": [
 		{
@@ -39,7 +57,11 @@
 			"weaponKind": "pistol",
 			"isHeavyUnit": false,
 			"vehicleClass": 0,
-			"parkPos": [-115, 0.18, -60],
+			"parkPos": [
+				-115,
+				0.18,
+				-60
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -52,7 +74,11 @@
 			"weaponKind": "rifle",
 			"isHeavyUnit": false,
 			"vehicleClass": 0,
-			"parkPos": [-115, 0.18, -52],
+			"parkPos": [
+				-115,
+				0.18,
+				-52
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -65,7 +91,11 @@
 			"weaponKind": "pistol",
 			"isHeavyUnit": false,
 			"vehicleClass": 0,
-			"parkPos": [-115, 0.18, -44],
+			"parkPos": [
+				-115,
+				0.18,
+				-44
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -78,7 +108,11 @@
 			"weaponKind": "rifle",
 			"isHeavyUnit": false,
 			"vehicleClass": 0,
-			"parkPos": [-115, 0.18, -36],
+			"parkPos": [
+				-115,
+				0.18,
+				-36
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -91,7 +125,11 @@
 			"weaponKind": "pistol",
 			"isHeavyUnit": false,
 			"vehicleClass": 0,
-			"parkPos": [-115, 0.18, -28],
+			"parkPos": [
+				-115,
+				0.18,
+				-28
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -104,7 +142,11 @@
 			"weaponKind": "rifle",
 			"isHeavyUnit": true,
 			"vehicleClass": 1,
-			"parkPos": [-115, 0.18, -20],
+			"parkPos": [
+				-115,
+				0.18,
+				-20
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		},
@@ -117,7 +159,11 @@
 			"weaponKind": "rifle",
 			"isHeavyUnit": true,
 			"vehicleClass": 1,
-			"parkPos": [-115, 0.18, -12],
+			"parkPos": [
+				-115,
+				0.18,
+				-12
+			],
 			"parkYaw": 1.5707963,
 			"exitRoadNodeId": 2
 		}
@@ -126,150 +172,999 @@
 		"roadWidth": 14,
 		"laneOffset": 3.5,
 		"nodes": [
-			{ "id": 1, "x": -105, "z": -165, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "NW Gateway" },
-			{ "id": 2, "x": -105, "z": -38, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Precinct Gate" },
-			{ "id": 3, "x": -105, "z": 55, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "SW Market" },
-			{ "id": 4, "x": -105, "z": 155, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "yield", "label": "SW Ring" },
-
-			{ "id": 5, "x": -25, "z": -165, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "North Ave" },
-			{ "id": 6, "x": -25, "z": -38, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Civic Crossing" },
-			{ "id": 7, "x": -25, "z": 55, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Midtown Underpass" },
-			{ "id": 8, "x": -25, "z": 155, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "South Blvd" },
-
-			{ "id": 9, "x": 65, "z": -165, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "NE Crosstown" },
-			{ "id": 10, "x": 65, "z": -38, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Dome Square" },
-			{ "id": 11, "x": 65, "z": 55, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Hospital Way" },
-			{ "id": 12, "x": 65, "z": 155, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "yield", "label": "South Medical" },
-
-			{ "id": 13, "x": 155, "z": -165, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "yield", "label": "NE Depot" },
-			{ "id": 14, "x": 155, "z": -38, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "East Viaduct" },
-			{ "id": 15, "x": 155, "z": 55, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "major", "label": "Logistics Row" },
-			{ "id": 16, "x": 155, "z": 155, "y": 0.035, "nodeType": "junction", "hasCrosswalk": true, "priority": "yield", "label": "SE Industrial" },
-
-			{ "id": 17, "x": -168, "z": 12, "y": 0.035, "nodeType": "junction", "hasCrosswalk": false, "priority": "major", "label": "West Expressway Approach" },
-			{ "id": 18, "x": -72, "z": 12, "y": 7.6, "nodeType": "join", "hasCrosswalk": false, "priority": "none", "label": "West Bridgehead" },
-			{ "id": 19, "x": 20, "z": 12, "y": 8.4, "nodeType": "join", "hasCrosswalk": false, "priority": "none", "label": "Apex Bridge Crown" },
-			{ "id": 20, "x": 112, "z": 12, "y": 7.6, "nodeType": "join", "hasCrosswalk": false, "priority": "none", "label": "East Bridgehead" },
-			{ "id": 21, "x": 188, "z": 12, "y": 0.035, "nodeType": "junction", "hasCrosswalk": false, "priority": "major", "label": "East Expressway Approach" }
+			{
+				"id": 1,
+				"x": -105,
+				"z": -165,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "NW Gateway"
+			},
+			{
+				"id": 2,
+				"x": -105,
+				"z": -38,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Precinct Gate"
+			},
+			{
+				"id": 3,
+				"x": -105,
+				"z": 55,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "SW Market"
+			},
+			{
+				"id": 4,
+				"x": -105,
+				"z": 155,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "yield",
+				"label": "SW Ring"
+			},
+			{
+				"id": 5,
+				"x": -25,
+				"z": -165,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "North Ave"
+			},
+			{
+				"id": 6,
+				"x": -25,
+				"z": -38,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Civic Crossing"
+			},
+			{
+				"id": 7,
+				"x": -25,
+				"z": 55,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Midtown Underpass"
+			},
+			{
+				"id": 8,
+				"x": -25,
+				"z": 155,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "South Blvd"
+			},
+			{
+				"id": 9,
+				"x": 65,
+				"z": -165,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "NE Crosstown"
+			},
+			{
+				"id": 10,
+				"x": 65,
+				"z": -38,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Dome Square"
+			},
+			{
+				"id": 11,
+				"x": 65,
+				"z": 55,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Hospital Way"
+			},
+			{
+				"id": 12,
+				"x": 65,
+				"z": 155,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "yield",
+				"label": "South Medical"
+			},
+			{
+				"id": 13,
+				"x": 155,
+				"z": -165,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "yield",
+				"label": "NE Depot"
+			},
+			{
+				"id": 14,
+				"x": 155,
+				"z": -38,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "East Viaduct"
+			},
+			{
+				"id": 15,
+				"x": 155,
+				"z": 55,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "major",
+				"label": "Logistics Row"
+			},
+			{
+				"id": 16,
+				"x": 155,
+				"z": 155,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": true,
+				"priority": "yield",
+				"label": "SE Industrial"
+			},
+			{
+				"id": 17,
+				"x": -168,
+				"z": 12,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": false,
+				"priority": "major",
+				"label": "West Expressway Approach"
+			},
+			{
+				"id": 18,
+				"x": -72,
+				"z": 12,
+				"y": 7.6,
+				"nodeType": "join",
+				"hasCrosswalk": false,
+				"priority": "none",
+				"label": "West Bridgehead"
+			},
+			{
+				"id": 19,
+				"x": 20,
+				"z": 12,
+				"y": 8.4,
+				"nodeType": "join",
+				"hasCrosswalk": false,
+				"priority": "none",
+				"label": "Apex Bridge Crown"
+			},
+			{
+				"id": 20,
+				"x": 112,
+				"z": 12,
+				"y": 7.6,
+				"nodeType": "join",
+				"hasCrosswalk": false,
+				"priority": "none",
+				"label": "East Bridgehead"
+			},
+			{
+				"id": 21,
+				"x": 188,
+				"z": 12,
+				"y": 0.035,
+				"nodeType": "junction",
+				"hasCrosswalk": false,
+				"priority": "major",
+				"label": "East Expressway Approach"
+			}
 		],
 		"edges": [
-			{ "from": 1, "to": 2, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 2, "to": 3, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 3, "to": 4, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-
-			{ "from": 5, "to": 6, "roadWidth": 18, "lanesForward": 2, "lanesBackward": 2, "smoothCurve": true },
-			{ "from": 6, "to": 7, "roadWidth": 18, "lanesForward": 2, "lanesBackward": 2 },
-			{ "from": 7, "to": 8, "roadWidth": 18, "lanesForward": 2, "lanesBackward": 2 },
-
-			{ "from": 9, "to": 10, "roadWidth": 15, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 10, "to": 11, "roadWidth": 15, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 11, "to": 12, "roadWidth": 15, "lanesForward": 1, "lanesBackward": 1 },
-
-			{ "from": 13, "to": 14, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 14, "to": 15, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 15, "to": 16, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-
-			{ "from": 1, "to": 5, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 5, "to": 9, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 9, "to": 13, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-
-			{ "from": 2, "to": 6, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-			{ "from": 6, "to": 10, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-			{ "from": 10, "to": 14, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-
-			{ "from": 3, "to": 7, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-			{ "from": 7, "to": 11, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-			{ "from": 11, "to": 15, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2 },
-
-			{ "from": 4, "to": 8, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 8, "to": 12, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-			{ "from": 12, "to": 16, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1 },
-
-			{ "from": 17, "to": 1, "ctrlX": -172, "ctrlZ": -145, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1, "smoothCurve": true },
-			{ "from": 17, "to": 4, "ctrlX": -172, "ctrlZ": 138, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1, "smoothCurve": true },
-			{ "from": 21, "to": 13, "ctrlX": 196, "ctrlZ": -135, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1, "smoothCurve": true },
-			{ "from": 21, "to": 16, "ctrlX": 196, "ctrlZ": 135, "roadWidth": 14, "lanesForward": 1, "lanesBackward": 1, "smoothCurve": true },
-
-			{ "from": 17, "to": 18, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2, "isBridge": true, "bridgeStyle": "concrete" },
-			{ "from": 18, "to": 19, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2, "isBridge": true, "bridgeStyle": "steel_arch" },
-			{ "from": 19, "to": 20, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2, "isBridge": true, "bridgeStyle": "steel_arch" },
-			{ "from": 20, "to": 21, "roadWidth": 16, "lanesForward": 2, "lanesBackward": 2, "isBridge": true, "bridgeStyle": "concrete" }
+			{
+				"from": 1,
+				"to": 2,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 2,
+				"to": 3,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 3,
+				"to": 4,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 5,
+				"to": 6,
+				"roadWidth": 18,
+				"lanesForward": 2,
+				"lanesBackward": 2,
+				"smoothCurve": true
+			},
+			{
+				"from": 6,
+				"to": 7,
+				"roadWidth": 18,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 7,
+				"to": 8,
+				"roadWidth": 18,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 9,
+				"to": 10,
+				"roadWidth": 15,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 10,
+				"to": 11,
+				"roadWidth": 15,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 11,
+				"to": 12,
+				"roadWidth": 15,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 13,
+				"to": 14,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 14,
+				"to": 15,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 15,
+				"to": 16,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 1,
+				"to": 5,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 5,
+				"to": 9,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 9,
+				"to": 13,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 2,
+				"to": 6,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 6,
+				"to": 10,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 10,
+				"to": 14,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 3,
+				"to": 7,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 7,
+				"to": 11,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 11,
+				"to": 15,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2
+			},
+			{
+				"from": 4,
+				"to": 8,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 8,
+				"to": 12,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 12,
+				"to": 16,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1
+			},
+			{
+				"from": 17,
+				"to": 1,
+				"ctrlX": -172,
+				"ctrlZ": -145,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1,
+				"smoothCurve": true
+			},
+			{
+				"from": 17,
+				"to": 4,
+				"ctrlX": -172,
+				"ctrlZ": 138,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1,
+				"smoothCurve": true
+			},
+			{
+				"from": 21,
+				"to": 13,
+				"ctrlX": 196,
+				"ctrlZ": -135,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1,
+				"smoothCurve": true
+			},
+			{
+				"from": 21,
+				"to": 16,
+				"ctrlX": 196,
+				"ctrlZ": 135,
+				"roadWidth": 14,
+				"lanesForward": 1,
+				"lanesBackward": 1,
+				"smoothCurve": true
+			},
+			{
+				"from": 17,
+				"to": 18,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2,
+				"isBridge": true,
+				"bridgeStyle": "concrete"
+			},
+			{
+				"from": 18,
+				"to": 19,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2,
+				"isBridge": true,
+				"bridgeStyle": "steel_arch"
+			},
+			{
+				"from": 19,
+				"to": 20,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2,
+				"isBridge": true,
+				"bridgeStyle": "steel_arch"
+			},
+			{
+				"from": 20,
+				"to": 21,
+				"roadWidth": 16,
+				"lanesForward": 2,
+				"lanesBackward": 2,
+				"isBridge": true,
+				"bridgeStyle": "concrete"
+			}
 		]
 	},
 	"zones": [
-		{ "id": "precinct_apron", "kind": "apron", "cx": -119, "cz": -38, "width": 16, "depth": 58, "height": 0.18 },
-		{ "id": "precinct_sidewalk", "kind": "sidewalk", "cx": -138, "cz": -40, "width": 26, "depth": 62, "height": 0.14 },
-		{ "id": "civic_park", "kind": "park", "cx": 20, "cz": -14, "width": 52, "depth": 26, "height": 0.21 },
-		{ "id": "block_nw", "kind": "sidewalk", "cx": -66, "cz": -102, "width": 64, "depth": 112, "height": 0.14 },
-		{ "id": "block_nc", "kind": "sidewalk", "cx": 20.75, "cz": -102, "width": 73.5, "depth": 112, "height": 0.14 },
-		{ "id": "block_ne", "kind": "sidewalk", "cx": 110.25, "cz": -102, "width": 75.5, "depth": 112, "height": 0.14 },
-		{ "id": "block_cw", "kind": "sidewalk", "cx": -66, "cz": 8.5, "width": 64, "depth": 77, "height": 0.14 },
-		{ "id": "block_cc", "kind": "sidewalk", "cx": 20.75, "cz": 8.5, "width": 73.5, "depth": 77, "height": 0.14 },
-		{ "id": "block_ce", "kind": "sidewalk", "cx": 110.25, "cz": 8.5, "width": 75.5, "depth": 77, "height": 0.14 },
-		{ "id": "block_sw", "kind": "sidewalk", "cx": -66, "cz": 105.5, "width": 64, "depth": 85, "height": 0.14 },
-		{ "id": "block_sc", "kind": "sidewalk", "cx": 20.75, "cz": 105.5, "width": 73.5, "depth": 85, "height": 0.14 },
-		{ "id": "block_se", "kind": "sidewalk", "cx": 110.25, "cz": 105.5, "width": 75.5, "depth": 85, "height": 0.14 }
+		{
+			"id": "precinct_apron",
+			"kind": "apron",
+			"cx": -119,
+			"cz": -38,
+			"width": 16,
+			"depth": 58,
+			"height": 0.18
+		},
+		{
+			"id": "precinct_sidewalk",
+			"kind": "sidewalk",
+			"cx": -138,
+			"cz": -40,
+			"width": 26,
+			"depth": 62,
+			"height": 0.14
+		},
+		{
+			"id": "civic_park",
+			"kind": "park",
+			"cx": 20,
+			"cz": -14,
+			"width": 52,
+			"depth": 26,
+			"height": 0.21
+		},
+		{
+			"id": "block_nw",
+			"kind": "sidewalk",
+			"cx": -66,
+			"cz": -102,
+			"width": 64,
+			"depth": 112,
+			"height": 0.14
+		},
+		{
+			"id": "block_nc",
+			"kind": "sidewalk",
+			"cx": 20.75,
+			"cz": -102,
+			"width": 73.5,
+			"depth": 112,
+			"height": 0.14
+		},
+		{
+			"id": "block_ne",
+			"kind": "sidewalk",
+			"cx": 110.25,
+			"cz": -102,
+			"width": 75.5,
+			"depth": 112,
+			"height": 0.14
+		},
+		{
+			"id": "block_cw",
+			"kind": "sidewalk",
+			"cx": -66,
+			"cz": 8.5,
+			"width": 64,
+			"depth": 77,
+			"height": 0.14
+		},
+		{
+			"id": "block_cc",
+			"kind": "sidewalk",
+			"cx": 20.75,
+			"cz": 8.5,
+			"width": 73.5,
+			"depth": 77,
+			"height": 0.14
+		},
+		{
+			"id": "block_ce",
+			"kind": "sidewalk",
+			"cx": 110.25,
+			"cz": 8.5,
+			"width": 75.5,
+			"depth": 77,
+			"height": 0.14
+		},
+		{
+			"id": "block_sw",
+			"kind": "sidewalk",
+			"cx": -66,
+			"cz": 105.5,
+			"width": 64,
+			"depth": 85,
+			"height": 0.14
+		},
+		{
+			"id": "block_sc",
+			"kind": "sidewalk",
+			"cx": 20.75,
+			"cz": 105.5,
+			"width": 73.5,
+			"depth": 85,
+			"height": 0.14
+		},
+		{
+			"id": "block_se",
+			"kind": "sidewalk",
+			"cx": 110.25,
+			"cz": 105.5,
+			"width": 75.5,
+			"depth": 85,
+			"height": 0.14
+		}
 	],
 	"buildings": [
-		{ "id": "precinct_hall", "kind": "station", "cx": -139, "cz": -40, "width": 16, "depth": 44, "height": 12, "facadeStyle": "station_hall", "collidable": true },
-		{ "id": "precinct_lobby", "kind": "station", "cx": -130, "cz": -40, "width": 4, "depth": 18, "height": 5.5, "facadeStyle": "station_glass", "collidable": false },
-		{ "id": "precinct_roof_trim", "kind": "station", "cx": -139, "cz": -40, "width": 17, "depth": 45, "height": 1.1, "baseY": 12.1, "facadeStyle": "trim", "collidable": false },
-		{ "id": "precinct_roof_sign", "kind": "station", "cx": -131.5, "cz": -40, "width": 0.4, "depth": 14, "height": 3.4, "baseY": 12.6, "rotationY": 1.5707963, "facadeStyle": "sign", "collidable": false },
-		{ "id": "precinct_beacon", "kind": "station", "cx": -141, "cz": -56, "width": 1, "depth": 1, "height": 4.2, "baseY": 13.0, "facadeStyle": "beacon", "collidable": false },
-
-		{ "id": "civic_fountain", "kind": "fountain", "cx": 20, "cz": -14, "width": 8, "depth": 8, "height": 2.4, "baseY": 0.21, "facadeStyle": "fountain", "collidable": true },
-
-		{ "id": "sky_west_north", "kind": "building", "cx": -64, "cz": -125, "width": 28, "depth": 26, "height": 44, "facadeStyle": "skyscraper", "collidable": true },
-		{ "id": "sky_west_mid", "kind": "building", "cx": -64, "cz": -80, "width": 26, "depth": 24, "height": 34, "facadeStyle": "skyscraper", "collidable": true },
-		{ "id": "apex_landmark_tower", "kind": "building", "cx": 20, "cz": -125, "width": 32, "depth": 28, "height": 56, "facadeStyle": "skyscraper", "collidable": true },
-		{ "id": "midtown_civic_dome", "kind": "building", "cx": 20, "cz": -78, "width": 36, "depth": 28, "height": 24, "facadeStyle": "civic_dome", "collidable": true },
-
-		{ "id": "east_limestone", "kind": "building", "cx": 110, "cz": -125, "width": 28, "depth": 24, "height": 24, "facadeStyle": "limestone", "collidable": true },
-		{ "id": "east_office_hq", "kind": "building", "cx": 110, "cz": -80, "width": 28, "depth": 24, "height": 30, "facadeStyle": "office", "collidable": true },
-
-		{ "id": "west_storefront_row", "kind": "building", "cx": -64, "cz": -14, "width": 28, "depth": 18, "height": 11, "facadeStyle": "storefront", "collidable": true, "hasAwning": true },
-		{ "id": "sw_skyscraper", "kind": "building", "cx": -64, "cz": 88, "width": 26, "depth": 24, "height": 38, "facadeStyle": "skyscraper", "collidable": true },
-		{ "id": "sw_townhouse_block", "kind": "building", "cx": -64, "cz": 128, "width": 28, "depth": 20, "height": 13, "facadeStyle": "townhouse", "collidable": true },
-
-		{ "id": "metro_hospital", "kind": "building", "cx": 20, "cz": 88, "width": 34, "depth": 24, "height": 26, "rotationY": 3.1415926, "facadeStyle": "hospital", "collidable": true },
-		{ "id": "hospital_garage", "kind": "building", "cx": 20, "cz": 126, "width": 32, "depth": 22, "height": 16, "facadeStyle": "parking_garage", "collidable": true },
-
-		{ "id": "warehouse_north", "kind": "building", "cx": 110, "cz": 88, "width": 36, "depth": 24, "height": 14, "facadeStyle": "warehouse", "collidable": true },
-		{ "id": "warehouse_south", "kind": "building", "cx": 110, "cz": 126, "width": 36, "depth": 24, "height": 14, "rotationY": 3.1415926, "facadeStyle": "warehouse", "collidable": true },
-
-		{ "id": "outer_nw_townhouse", "kind": "building", "cx": -144, "cz": -115, "width": 24, "depth": 22, "height": 13, "rotationY": 1.5707963, "facadeStyle": "townhouse", "collidable": true },
-		{ "id": "outer_sw_brick", "kind": "building", "cx": -144, "cz": 105, "width": 24, "depth": 26, "height": 16, "rotationY": 1.5707963, "facadeStyle": "brick", "collidable": true },
-		{ "id": "outer_ne_warehouse", "kind": "building", "cx": 192, "cz": -105, "width": 28, "depth": 26, "height": 14, "rotationY": -1.5707963, "facadeStyle": "warehouse", "collidable": true },
-		{ "id": "outer_se_concrete", "kind": "building", "cx": 192, "cz": 105, "width": 28, "depth": 26, "height": 18, "rotationY": -1.5707963, "facadeStyle": "concrete", "collidable": true }
+		{
+			"id": "precinct_hall",
+			"kind": "station",
+			"cx": -139,
+			"cz": -40,
+			"width": 16,
+			"depth": 44,
+			"height": 12,
+			"facadeStyle": "station_hall",
+			"collidable": true
+		},
+		{
+			"id": "precinct_lobby",
+			"kind": "station",
+			"cx": -130,
+			"cz": -40,
+			"width": 4,
+			"depth": 18,
+			"height": 5.5,
+			"facadeStyle": "station_glass",
+			"collidable": false
+		},
+		{
+			"id": "precinct_roof_trim",
+			"kind": "station",
+			"cx": -139,
+			"cz": -40,
+			"width": 17,
+			"depth": 45,
+			"height": 1.1,
+			"baseY": 12.1,
+			"facadeStyle": "trim",
+			"collidable": false
+		},
+		{
+			"id": "precinct_roof_sign",
+			"kind": "station",
+			"cx": -131.5,
+			"cz": -40,
+			"width": 0.4,
+			"depth": 14,
+			"height": 3.4,
+			"baseY": 12.6,
+			"rotationY": 1.5707963,
+			"facadeStyle": "sign",
+			"collidable": false
+		},
+		{
+			"id": "precinct_beacon",
+			"kind": "station",
+			"cx": -141,
+			"cz": -56,
+			"width": 1,
+			"depth": 1,
+			"height": 4.2,
+			"baseY": 13.0,
+			"facadeStyle": "beacon",
+			"collidable": false
+		},
+		{
+			"id": "civic_fountain",
+			"kind": "fountain",
+			"cx": 20,
+			"cz": -14,
+			"width": 8,
+			"depth": 8,
+			"height": 2.4,
+			"baseY": 0.21,
+			"facadeStyle": "fountain",
+			"collidable": true
+		},
+		{
+			"id": "sky_west_north",
+			"kind": "building",
+			"cx": -64,
+			"cz": -125,
+			"width": 28,
+			"depth": 26,
+			"height": 44,
+			"facadeStyle": "skyscraper",
+			"collidable": true
+		},
+		{
+			"id": "sky_west_mid",
+			"kind": "building",
+			"cx": -64,
+			"cz": -80,
+			"width": 26,
+			"depth": 24,
+			"height": 34,
+			"facadeStyle": "skyscraper",
+			"collidable": true
+		},
+		{
+			"id": "apex_landmark_tower",
+			"kind": "building",
+			"cx": 20,
+			"cz": -125,
+			"width": 32,
+			"depth": 28,
+			"height": 56,
+			"facadeStyle": "skyscraper",
+			"collidable": true
+		},
+		{
+			"id": "midtown_civic_dome",
+			"kind": "building",
+			"cx": 20,
+			"cz": -78,
+			"width": 36,
+			"depth": 28,
+			"height": 24,
+			"facadeStyle": "civic_dome",
+			"collidable": true
+		},
+		{
+			"id": "east_limestone",
+			"kind": "building",
+			"cx": 110,
+			"cz": -125,
+			"width": 28,
+			"depth": 24,
+			"height": 24,
+			"facadeStyle": "limestone",
+			"collidable": true
+		},
+		{
+			"id": "east_office_hq",
+			"kind": "building",
+			"cx": 110,
+			"cz": -80,
+			"width": 28,
+			"depth": 24,
+			"height": 30,
+			"facadeStyle": "office",
+			"collidable": true
+		},
+		{
+			"id": "west_storefront_row",
+			"kind": "building",
+			"cx": -64,
+			"cz": -14,
+			"width": 28,
+			"depth": 18,
+			"height": 11,
+			"facadeStyle": "storefront",
+			"collidable": true,
+			"hasAwning": true
+		},
+		{
+			"id": "sw_skyscraper",
+			"kind": "building",
+			"cx": -64,
+			"cz": 88,
+			"width": 26,
+			"depth": 24,
+			"height": 38,
+			"facadeStyle": "skyscraper",
+			"collidable": true
+		},
+		{
+			"id": "sw_townhouse_block",
+			"kind": "building",
+			"cx": -64,
+			"cz": 128,
+			"width": 28,
+			"depth": 20,
+			"height": 13,
+			"facadeStyle": "townhouse",
+			"collidable": true
+		},
+		{
+			"id": "metro_hospital",
+			"kind": "building",
+			"cx": 20,
+			"cz": 88,
+			"width": 34,
+			"depth": 24,
+			"height": 26,
+			"rotationY": 3.1415926,
+			"facadeStyle": "hospital",
+			"collidable": true
+		},
+		{
+			"id": "hospital_garage",
+			"kind": "building",
+			"cx": 20,
+			"cz": 126,
+			"width": 32,
+			"depth": 22,
+			"height": 16,
+			"facadeStyle": "parking_garage",
+			"collidable": true
+		},
+		{
+			"id": "warehouse_north",
+			"kind": "building",
+			"cx": 110,
+			"cz": 88,
+			"width": 36,
+			"depth": 24,
+			"height": 14,
+			"facadeStyle": "warehouse",
+			"collidable": true
+		},
+		{
+			"id": "warehouse_south",
+			"kind": "building",
+			"cx": 110,
+			"cz": 126,
+			"width": 36,
+			"depth": 24,
+			"height": 14,
+			"rotationY": 3.1415926,
+			"facadeStyle": "warehouse",
+			"collidable": true
+		},
+		{
+			"id": "outer_nw_townhouse",
+			"kind": "building",
+			"cx": -144,
+			"cz": -115,
+			"width": 24,
+			"depth": 22,
+			"height": 13,
+			"rotationY": 1.5707963,
+			"facadeStyle": "townhouse",
+			"collidable": true
+		},
+		{
+			"id": "outer_sw_brick",
+			"kind": "building",
+			"cx": -144,
+			"cz": 105,
+			"width": 24,
+			"depth": 26,
+			"height": 16,
+			"rotationY": 1.5707963,
+			"facadeStyle": "brick",
+			"collidable": true
+		},
+		{
+			"id": "outer_ne_warehouse",
+			"kind": "building",
+			"cx": 192,
+			"cz": -105,
+			"width": 28,
+			"depth": 26,
+			"height": 14,
+			"rotationY": -1.5707963,
+			"facadeStyle": "warehouse",
+			"collidable": true
+		},
+		{
+			"id": "outer_se_concrete",
+			"kind": "building",
+			"cx": 192,
+			"cz": 105,
+			"width": 28,
+			"depth": 26,
+			"height": 18,
+			"rotationY": -1.5707963,
+			"facadeStyle": "concrete",
+			"collidable": true
+		}
 	],
 	"signs": [
-		{ "id": "sign_precinct_stop", "style": "stop", "text": "STOP", "x": -96, "z": -48, "rotationY": 1.5707963, "collidable": true },
-		{ "id": "sign_midtown_speed", "style": "speed_limit", "text": "45", "subtext": "MPH", "x": -14, "z": -48, "rotationY": 0, "collidable": true },
-		{ "id": "sign_bridge_limit", "style": "speed_limit", "text": "55", "subtext": "HWY", "x": -152, "z": 2, "rotationY": 1.5707963, "collidable": true },
-		{ "id": "sign_hospital_yield", "style": "yield", "text": "YIELD", "x": 54, "z": 66, "rotationY": 3.1415926, "collidable": true }
+		{
+			"id": "sign_precinct_stop",
+			"style": "stop",
+			"text": "STOP",
+			"x": -96,
+			"z": -48,
+			"rotationY": 1.5707963,
+			"collidable": true
+		},
+		{
+			"id": "sign_midtown_speed",
+			"style": "speed_limit",
+			"text": "45",
+			"subtext": "MPH",
+			"x": -14,
+			"z": -48,
+			"rotationY": 0,
+			"collidable": true
+		},
+		{
+			"id": "sign_bridge_limit",
+			"style": "speed_limit",
+			"text": "55",
+			"subtext": "HWY",
+			"x": -152,
+			"z": 2,
+			"rotationY": 1.5707963,
+			"collidable": true
+		},
+		{
+			"id": "sign_hospital_yield",
+			"style": "yield",
+			"text": "YIELD",
+			"x": 54,
+			"z": 66,
+			"rotationY": 3.1415926,
+			"collidable": true
+		}
 	],
 	"trees": [
-		{ "x": 0, "y": 0.21, "z": -18, "scale": 1.15 },
-		{ "x": 40, "y": 0.21, "z": -18, "scale": 1.1 },
-		{ "x": 0, "y": 0.21, "z": -6, "scale": 1.0 },
-		{ "x": 40, "y": 0.21, "z": -6, "scale": 1.05 },
-		{ "x": -84, "y": 0.14, "z": -100, "scale": 1.1 },
-		{ "x": -84, "y": 0.14, "z": 105, "scale": 1.05 },
-		{ "x": 48, "y": 0.14, "z": -96, "scale": 1.2 },
-		{ "x": -8, "y": 0.14, "z": -96, "scale": 1.2 }
+		{
+			"x": 0,
+			"y": 0.21,
+			"z": -18,
+			"scale": 1.15
+		},
+		{
+			"x": 40,
+			"y": 0.21,
+			"z": -18,
+			"scale": 1.1
+		},
+		{
+			"x": 0,
+			"y": 0.21,
+			"z": -6,
+			"scale": 1.0
+		},
+		{
+			"x": 40,
+			"y": 0.21,
+			"z": -6,
+			"scale": 1.05
+		},
+		{
+			"x": -84,
+			"y": 0.14,
+			"z": -100,
+			"scale": 1.1
+		},
+		{
+			"x": -84,
+			"y": 0.14,
+			"z": 105,
+			"scale": 1.05
+		},
+		{
+			"x": 48,
+			"y": 0.14,
+			"z": -96,
+			"scale": 1.2
+		},
+		{
+			"x": -8,
+			"y": 0.14,
+			"z": -96,
+			"scale": 1.2
+		}
 	],
 	"streetlights": [
-		{ "x": -96, "y": 0.14, "z": -155, "hasHalo": true },
-		{ "x": -96, "y": 0.14, "z": -28, "hasHalo": true },
-		{ "x": -96, "y": 0.14, "z": 65, "hasHalo": true },
-		{ "x": -14, "y": 0.14, "z": -155, "hasHalo": true },
-		{ "x": -14, "y": 0.14, "z": -28, "hasHalo": true },
-		{ "x": -14, "y": 0.14, "z": 65, "hasHalo": true },
-		{ "x": 74, "y": 0.14, "z": -155, "hasHalo": true },
-		{ "x": 74, "y": 0.14, "z": -28, "hasHalo": true },
-		{ "x": 74, "y": 0.14, "z": 65, "hasHalo": true },
-		{ "x": 146, "y": 0.14, "z": -155, "hasHalo": true },
-		{ "x": 146, "y": 0.14, "z": 65, "hasHalo": true }
+		{
+			"x": -96,
+			"y": 0.14,
+			"z": -155,
+			"hasHalo": true
+		},
+		{
+			"x": -96,
+			"y": 0.14,
+			"z": -28,
+			"hasHalo": true
+		},
+		{
+			"x": -96,
+			"y": 0.14,
+			"z": 65,
+			"hasHalo": true
+		},
+		{
+			"x": -14,
+			"y": 0.14,
+			"z": -155,
+			"hasHalo": true
+		},
+		{
+			"x": -14,
+			"y": 0.14,
+			"z": -28,
+			"hasHalo": true
+		},
+		{
+			"x": -14,
+			"y": 0.14,
+			"z": 65,
+			"hasHalo": true
+		},
+		{
+			"x": 74,
+			"y": 0.14,
+			"z": -155,
+			"hasHalo": true
+		},
+		{
+			"x": 74,
+			"y": 0.14,
+			"z": -28,
+			"hasHalo": true
+		},
+		{
+			"x": 74,
+			"y": 0.14,
+			"z": 65,
+			"hasHalo": true
+		},
+		{
+			"x": 146,
+			"y": 0.14,
+			"z": -155,
+			"hasHalo": true
+		},
+		{
+			"x": 146,
+			"y": 0.14,
+			"z": 65,
+			"hasHalo": true
+		}
 	],
 	"districts": [
 		"Precinct Row",
@@ -280,10 +1175,35 @@
 		"East Logistics Yard"
 	],
 	"pedLoops": [
-		{ "cx": -64, "cz": -102, "halfW": 28, "halfD": 44 },
-		{ "cx": 20, "cz": -102, "halfW": 32, "halfD": 44 },
-		{ "cx": 20, "cz": 106, "halfW": 32, "halfD": 36 },
-		{ "cx": -64, "cz": 108, "halfW": 28, "halfD": 36 },
-		{ "cx": 110, "cz": 106, "halfW": 32, "halfD": 36 }
+		{
+			"cx": -64,
+			"cz": -102,
+			"halfW": 28,
+			"halfD": 44
+		},
+		{
+			"cx": 20,
+			"cz": -102,
+			"halfW": 32,
+			"halfD": 44
+		},
+		{
+			"cx": 20,
+			"cz": 106,
+			"halfW": 32,
+			"halfD": 36
+		},
+		{
+			"cx": -64,
+			"cz": 108,
+			"halfW": 28,
+			"halfD": 36
+		},
+		{
+			"cx": 110,
+			"cz": 106,
+			"halfW": 32,
+			"halfD": 36
+		}
 	]
 }

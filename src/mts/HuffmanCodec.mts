@@ -235,6 +235,7 @@ export class HuffmanCodec {
 			c0: TrieNode | null;
 			c1: TrieNode | null;
 		}
+
 		const root: TrieNode = { sym: -1, c0: null, c1: null };
 		for (let sym = 0; sym < 256; sym++) {
 			const len = lengths[sym];

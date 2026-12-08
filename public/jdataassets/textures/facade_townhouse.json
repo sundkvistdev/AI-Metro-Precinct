@@ -8,14 +8,25 @@
 	"targetFormat": "webp",
 	"anisotropy": 8,
 	"layers": [
-		{ "op": "fill", "color": "#7c3f2c" },
+		{
+			"op": "fill",
+			"color": "#7c3f2c"
+		},
 		{
 			"op": "noise_speckle",
 			"seedOffset": 9,
 			"count": 2500,
 			"size": 3,
-			"minRgb": [95, 45, 32],
-			"maxRgb": [145, 76, 56],
+			"minRgb": [
+				95,
+				45,
+				32
+			],
+			"maxRgb": [
+				145,
+				76,
+				56
+			],
 			"alpha": 0.55
 		},
 		{
@@ -27,7 +38,10 @@
 			"frameColor": "#292524",
 			"litChance": 0.4,
 			"litColor": "#fcd34d",
-			"coolColors": ["#334155", "#1e293b"]
+			"coolColors": [
+				"#334155",
+				"#1e293b"
+			]
 		}
 	]
 }

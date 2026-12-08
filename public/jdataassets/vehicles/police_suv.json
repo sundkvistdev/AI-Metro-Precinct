@@ -1,84 +1,191 @@
 {
-  "format": "jdata-vehicle-v4",
-  "id": "police_suv",
-  "role": "police",
-  "label": "Police Utility Interceptor",
-  "vehicleKind": "suv",
-  "modelRef": "police_suv",
-  "defaultLiveryId": "navy_silver",
-  "defaultLightbarId": "led_array",
-  "weaponKind": "rifle",
-  "isHeavyUnit": false,
-  "lightbarMount": [0, 1.84, 0.1],
-  "seats": [
-    {
-      "slotIndex": 0,
-      "role": "driver",
-      "hingePartId": "door_hinge_fl",
-      "localOffset": [0.4, 0.78, 0.04],
-      "enterOffset": [1.58, 0, 0.06],
-      "exitOffset": [1.5, 0, -0.15],
-      "mountPoint": [1.58, 0, 0.06],
-      "seatedPitch": -1.48,
-      "capabilities": { "canDrive": true, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
-    },
-    {
-      "slotIndex": 1,
-      "role": "passenger",
-      "hingePartId": "door_hinge_fr",
-      "localOffset": [-0.4, 0.78, 0.04],
-      "enterOffset": [-1.58, 0, 0.06],
-      "exitOffset": [-1.5, 0, -0.15],
-      "mountPoint": [-1.58, 0, 0.06],
-      "seatedPitch": -1.48,
-      "capabilities": { "canDrive": false, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
-    },
-    {
-      "slotIndex": 2,
-      "role": "prisoner",
-      "hingePartId": "door_hinge_rl",
-      "localOffset": [0.4, 0.76, -0.82],
-      "enterOffset": [1.55, 0, -0.85],
-      "exitOffset": [1.48, 0, -0.9],
-      "mountPoint": [1.55, 0, -0.85],
-      "seatedPitch": -1.48,
-      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": false, "allowPrisoner": true }
-    },
-    {
-      "slotIndex": 3,
-      "role": "prisoner",
-      "hingePartId": "door_hinge_rr",
-      "localOffset": [-0.4, 0.76, -0.82],
-      "enterOffset": [-1.55, 0, -0.85],
-      "exitOffset": [-1.48, 0, -0.9],
-      "mountPoint": [-1.55, 0, -0.85],
-      "seatedPitch": -1.48,
-      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": false, "allowPrisoner": true }
-    }
-  ],
-  "chassis": {
-    "modelRef": "police_suv",
-    "wheelRadius": 0.4,
-    "halfW": 1.03,
-    "halfL": 2.38,
-    "mass": 1.65,
-    "chassisScale": 0.94,
-    "maxSteerScale": 1.0,
-    "lightbarPos": [0, 1.84, 0.1],
-    "roofLightPos": [0, 2.1, 0.1],
-    "sideDecalX": 0.995,
-    "sideDecalY": 0.67,
-    "sideDecalZ": -0.1,
-    "stripeW": 3.95,
-    "stripeH": 0.12,
-    "roofPlateY": 1.815,
-    "roofPlateZ": -1.12,
-    "rearChevronY": 0.74,
-    "rearChevronZ": -2.385,
-    "hitboxSize": [2.2, 1.8, 4.9],
-    "hitboxY": 0.95,
-    "obbHeight": 1.88,
-    "shadowSize": [2.8, 5.25],
-    "shadowY": 0.045
-  }
+	"format": "jdata-vehicle-v4",
+	"id": "police_suv",
+	"role": "police",
+	"label": "Police Utility Interceptor",
+	"vehicleKind": "suv",
+	"modelRef": "police_suv",
+	"defaultLiveryId": "navy_silver",
+	"defaultLightbarId": "led_array",
+	"weaponKind": "rifle",
+	"isHeavyUnit": false,
+	"lightbarMount": [
+		0,
+		1.84,
+		0.1
+	],
+	"seats": [
+		{
+			"slotIndex": 0,
+			"role": "driver",
+			"hingePartId": "door_hinge_fl",
+			"localOffset": [
+				0.4,
+				0.78,
+				0.04
+			],
+			"enterOffset": [
+				1.58,
+				0,
+				0.06
+			],
+			"exitOffset": [
+				1.5,
+				0,
+				-0.15
+			],
+			"mountPoint": [
+				1.58,
+				0,
+				0.06
+			],
+			"seatedPitch": -1.48,
+			"capabilities": {
+				"canDrive": true,
+				"canOperateLights": true,
+				"canOperateSiren": true,
+				"allowOfficer": true,
+				"allowPrisoner": false
+			}
+		},
+		{
+			"slotIndex": 1,
+			"role": "passenger",
+			"hingePartId": "door_hinge_fr",
+			"localOffset": [
+				-0.4,
+				0.78,
+				0.04
+			],
+			"enterOffset": [
+				-1.58,
+				0,
+				0.06
+			],
+			"exitOffset": [
+				-1.5,
+				0,
+				-0.15
+			],
+			"mountPoint": [
+				-1.58,
+				0,
+				0.06
+			],
+			"seatedPitch": -1.48,
+			"capabilities": {
+				"canDrive": false,
+				"canOperateLights": true,
+				"canOperateSiren": true,
+				"allowOfficer": true,
+				"allowPrisoner": false
+			}
+		},
+		{
+			"slotIndex": 2,
+			"role": "prisoner",
+			"hingePartId": "door_hinge_rl",
+			"localOffset": [
+				0.4,
+				0.76,
+				-0.82
+			],
+			"enterOffset": [
+				1.55,
+				0,
+				-0.85
+			],
+			"exitOffset": [
+				1.48,
+				0,
+				-0.9
+			],
+			"mountPoint": [
+				1.55,
+				0,
+				-0.85
+			],
+			"seatedPitch": -1.48,
+			"capabilities": {
+				"canDrive": false,
+				"canOperateLights": false,
+				"canOperateSiren": false,
+				"allowOfficer": false,
+				"allowPrisoner": true
+			}
+		},
+		{
+			"slotIndex": 3,
+			"role": "prisoner",
+			"hingePartId": "door_hinge_rr",
+			"localOffset": [
+				-0.4,
+				0.76,
+				-0.82
+			],
+			"enterOffset": [
+				-1.55,
+				0,
+				-0.85
+			],
+			"exitOffset": [
+				-1.48,
+				0,
+				-0.9
+			],
+			"mountPoint": [
+				-1.55,
+				0,
+				-0.85
+			],
+			"seatedPitch": -1.48,
+			"capabilities": {
+				"canDrive": false,
+				"canOperateLights": false,
+				"canOperateSiren": false,
+				"allowOfficer": false,
+				"allowPrisoner": true
+			}
+		}
+	],
+	"chassis": {
+		"modelRef": "police_suv",
+		"wheelRadius": 0.4,
+		"halfW": 1.03,
+		"halfL": 2.38,
+		"mass": 1.65,
+		"chassisScale": 0.94,
+		"maxSteerScale": 1.0,
+		"lightbarPos": [
+			0,
+			1.84,
+			0.1
+		],
+		"roofLightPos": [
+			0,
+			2.1,
+			0.1
+		],
+		"sideDecalX": 0.995,
+		"sideDecalY": 0.67,
+		"sideDecalZ": -0.1,
+		"stripeW": 3.95,
+		"stripeH": 0.12,
+		"roofPlateY": 1.815,
+		"roofPlateZ": -1.12,
+		"rearChevronY": 0.74,
+		"rearChevronZ": -2.385,
+		"hitboxSize": [
+			2.2,
+			1.8,
+			4.9
+		],
+		"hitboxY": 0.95,
+		"obbHeight": 1.88,
+		"shadowSize": [
+			2.8,
+			5.25
+		],
+		"shadowY": 0.045
+	}
 }
