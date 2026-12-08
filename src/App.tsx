@@ -26,6 +26,7 @@ import {
   CameraMode,
   DrivingMode,
   LightbarMode,
+  LightbarStage,
   SimSnapshot,
   SirenPattern,
   WeatherCondition,
@@ -38,6 +39,7 @@ const INITIAL_SNAPSHOT: SimSnapshot = {
   officers: [],
   activeCrimes: [],
   neutralizedCount: 0,
+  arrestedCount: 0,
   casualtyCount: 0,
   debrisCount: 0,
   persistentWreckCount: 0,
@@ -383,6 +385,30 @@ export default function App() {
     engineRef.current?.setLightbarById(lightbarId);
   }, []);
 
+  const handleSetUnitLightbarStage = useCallback((unitId: string, stage: LightbarStage) => {
+    engineRef.current?.setUnitLightbarStage(unitId, stage);
+  }, []);
+
+  const handleResetUnitLightbarAuto = useCallback((unitId: string) => {
+    engineRef.current?.resetUnitLightbarAuto(unitId);
+  }, []);
+
+  const handleSetFleetLightbarStage = useCallback((stage: LightbarStage | null) => {
+    engineRef.current?.setFleetLightbarStage(stage);
+  }, []);
+
+  const handleToggleUnitTakedowns = useCallback((unitId: string) => {
+    engineRef.current?.toggleUnitTakedowns(unitId);
+  }, []);
+
+  const handleToggleUnitAlleyLights = useCallback((unitId: string) => {
+    engineRef.current?.toggleUnitAlleyLights(unitId);
+  }, []);
+
+  const handleToggleUnitTrafficAdvisor = useCallback((unitId: string) => {
+    engineRef.current?.toggleUnitTrafficAdvisor(unitId);
+  }, []);
+
   const handleSetSirenPattern = useCallback((pattern: SirenPattern) => {
     engineRef.current?.setSirenPattern(pattern);
   }, []);
@@ -611,6 +637,12 @@ export default function App() {
             onSelectOfficer={handleSelectOfficer}
             onSetUnitBaseColor={handleSetUnitBaseColor}
             onSetLightbarById={handleSetLightbarById}
+            onSetUnitLightbarStage={handleSetUnitLightbarStage}
+            onResetUnitLightbarAuto={handleResetUnitLightbarAuto}
+            onSetFleetLightbarStage={handleSetFleetLightbarStage}
+            onToggleUnitTakedowns={handleToggleUnitTakedowns}
+            onToggleUnitAlleyLights={handleToggleUnitAlleyLights}
+            onToggleUnitTrafficAdvisor={handleToggleUnitTrafficAdvisor}
             onSetSirenPattern={handleSetSirenPattern}
             onSetDrivingMode={handleSetDrivingMode}
             onSetBackupMode={handleSetBackupMode}

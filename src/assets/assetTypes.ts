@@ -24,6 +24,7 @@ export interface AssetManifest {
   materials?: string;
   lightbars?: Record<string, string>;
   vehicles?: Record<string, string>;
+  animations?: Record<string, string>;
   textures: Record<string, string>;
   models: Record<string, string>;
   audio: Record<string, string>;
@@ -93,7 +94,14 @@ export type LightbarPatternType =
   | 'custom';
 
 export type LightbarEmitterMode = 'strobe' | 'halogen' | 'rotator' | 'sweep' | 'steady';
-export type LightbarEmitterGroup = 'roof' | 'visor' | 'grille' | 'rear' | 'advisor';
+export type LightbarEmitterGroup =
+  | 'roof'
+  | 'visor'
+  | 'grille'
+  | 'rear'
+  | 'advisor'
+  | 'takedown'
+  | 'alley';
 
 export interface LightbarEmitterDef {
   id: string;
@@ -115,7 +123,7 @@ export interface LightbarEmitterDef {
 }
 
 export interface LightbarAssetDef {
-  format: 'jdata-lightbar-v3';
+  format: 'jdata-lightbar-v3' | 'jdata-lightbar-v4';
   id: string;
   name: string;
   hardwareStyle: LightbarHardwareStyle;
@@ -125,6 +133,10 @@ export interface LightbarAssetDef {
   hasCookies: boolean;
   hasGrilleStrobes: boolean;
   hasRearDeck: boolean;
+  hasCruiseLights?: boolean;
+  hasTakedowns?: boolean;
+  hasAlleyLights?: boolean;
+  defaultStage?: 'off' | 'cruise' | 'rear_amber' | 'code2' | 'code3' | 'scene_flood';
   leftColor: string;
   rightColor: string;
   centerColor: string;
@@ -161,7 +173,7 @@ export interface VehicleChassisDef {
 }
 
 export interface VehicleAssetDef {
-  format: 'jdata-vehicle-v3';
+  format: 'jdata-vehicle-v3' | 'jdata-vehicle-v4';
   id: string;
   role: 'police' | 'civilian' | 'suspect';
   label: string;
@@ -174,6 +186,8 @@ export interface VehicleAssetDef {
   vehicleClass?: 0 | 1;
   maxHp?: number;
   maxArmor?: number;
+  lightbarMount?: [number, number, number];
+  seats?: SeatPartSpec[];
   chassis: VehicleChassisDef;
 }
 
@@ -668,13 +682,24 @@ export interface HingePartSpec {
     | 'custom';
 }
 
+export interface SeatCapabilities {
+  canDrive?: boolean;
+  canOperateLights?: boolean;
+  canOperateSiren?: boolean;
+  allowOfficer?: boolean;
+  allowPrisoner?: boolean;
+}
+
 export interface SeatPartSpec {
   slotIndex: number;
-  role: 'driver' | 'passenger' | 'rear_left' | 'rear_right' | 'crew';
+  role: 'driver' | 'passenger' | 'rear_left' | 'rear_right' | 'prisoner' | 'crew';
   hingePartId?: string;
+  localOffset?: [number, number, number];
   enterOffset?: [number, number, number];
   exitOffset?: [number, number, number];
+  mountPoint?: [number, number, number];
   seatedPitch?: number;
+  capabilities?: SeatCapabilities;
 }
 
 export interface UVTransformSpec {
@@ -1034,6 +1059,44 @@ export interface ProceduralAudioAsset {
   };
 }
 
+export interface HumanoidAnimPoseData {
+  torsoPitch?: number;
+  torsoYaw?: number;
+  torsoRoll?: number;
+  torsoYOffset?: number;
+  leftArmX?: number;
+  leftArmY?: number;
+  leftArmZ?: number;
+  rightArmX?: number;
+  rightArmY?: number;
+  rightArmZ?: number;
+  leftLegX?: number;
+  leftLegZ?: number;
+  rightLegX?: number;
+  rightLegZ?: number;
+  headPitch?: number;
+  headYaw?: number;
+}
+
+export interface HumanoidAnimKeyframe {
+  t: number;
+  pose: HumanoidAnimPoseData;
+}
+
+export interface HumanoidAnimClipDef {
+  id: string;
+  duration: number;
+  loop?: boolean;
+  blendIn?: number;
+  keyframes: HumanoidAnimKeyframe[];
+}
+
+export interface HumanoidAnimationsAsset {
+  format: 'jdata-anim-v1';
+  id: string;
+  clips: Record<string, HumanoidAnimClipDef>;
+}
+
 export type AssetIssueSeverity = 'fatal' | 'error';
 export type AssetIssueCategory =
   | 'manifest'
@@ -1044,6 +1107,7 @@ export type AssetIssueCategory =
   | 'model'
   | 'lightbar'
   | 'vehicle'
+  | 'animation'
   | 'audio'
   | 'media';
 
@@ -1064,6 +1128,7 @@ export interface LoadedJsonAssets {
   materials: Record<string, ModelMaterialDef>;
   lightbars: Record<string, LightbarAssetDef>;
   vehicleDefs: Record<string, VehicleAssetDef>;
+  animations?: Record<string, HumanoidAnimClipDef>;
   textures: Record<string, ProceduralTextureAsset>;
   models: Record<string, ProceduralModelAsset>;
   audio: Record<string, ProceduralAudioAsset>;

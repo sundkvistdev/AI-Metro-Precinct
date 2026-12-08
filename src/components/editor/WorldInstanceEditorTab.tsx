@@ -398,15 +398,15 @@ export const WorldInstanceEditorTab: React.FC<WorldInstanceEditorTabProps> = ({
                 [
                   {
                     key: 'showPolicePaths',
-                    label: 'Police A* Routes (Cyan)',
+                    label: 'Police Routes, Detours & Cones (#0ff / #f0f)',
                   },
                   {
                     key: 'showPursuitPaths',
-                    label: 'Suspect Escape / Intercepts (Red)',
+                    label: 'Suspect Escape / Intercepts (#f60)',
                   },
                   {
                     key: 'showTrafficRoutes',
-                    label: 'Civilian A* Traffic Paths (Emerald)',
+                    label: 'Civilian Traffic Routes (#0f8)',
                   },
                   {
                     key: 'showNodesAndPriority',
@@ -414,7 +414,7 @@ export const WorldInstanceEditorTab: React.FC<WorldInstanceEditorTabProps> = ({
                   },
                   {
                     key: 'showAvoidanceAndStuck',
-                    label: 'Avoidance, Reversing & Impatience (Amber)',
+                    label: 'Avoidance Strobe: Targets (#f00) & Dest (#0f0)',
                   },
                 ] as const
               ).map((item) => (

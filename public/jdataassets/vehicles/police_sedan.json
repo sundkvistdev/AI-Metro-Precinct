@@ -1,5 +1,5 @@
 {
-  "format": "jdata-vehicle-v3",
+  "format": "jdata-vehicle-v4",
   "id": "police_sedan",
   "role": "police",
   "label": "Police Pursuit Sedan",
@@ -9,6 +9,53 @@
   "defaultLightbarId": "led_array",
   "weaponKind": "pistol",
   "isHeavyUnit": false,
+  "lightbarMount": [0, 1.56, -0.05],
+  "seats": [
+    {
+      "slotIndex": 0,
+      "role": "driver",
+      "hingePartId": "door_hinge_fl",
+      "localOffset": [0.4, 0.62, 0.02],
+      "enterOffset": [1.55, 0, 0.05],
+      "exitOffset": [1.48, 0, -0.15],
+      "mountPoint": [1.55, 0, 0.05],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": true, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 1,
+      "role": "passenger",
+      "hingePartId": "door_hinge_fr",
+      "localOffset": [-0.4, 0.62, 0.02],
+      "enterOffset": [-1.55, 0, 0.05],
+      "exitOffset": [-1.48, 0, -0.15],
+      "mountPoint": [-1.55, 0, 0.05],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 2,
+      "role": "prisoner",
+      "hingePartId": "door_hinge_rl",
+      "localOffset": [0.4, 0.60, -0.78],
+      "enterOffset": [1.52, 0, -0.82],
+      "exitOffset": [1.46, 0, -0.88],
+      "mountPoint": [1.52, 0, -0.82],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": false, "allowPrisoner": true }
+    },
+    {
+      "slotIndex": 3,
+      "role": "prisoner",
+      "hingePartId": "door_hinge_rr",
+      "localOffset": [-0.4, 0.60, -0.78],
+      "enterOffset": [-1.52, 0, -0.82],
+      "exitOffset": [-1.46, 0, -0.88],
+      "mountPoint": [-1.52, 0, -0.82],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": false, "allowPrisoner": true }
+    }
+  ],
   "chassis": {
     "modelRef": "police_cruiser",
     "wheelRadius": 0.36,

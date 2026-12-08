@@ -27,6 +27,7 @@ import {
   PoliceUnit,
 } from './simActors';
 import { PoliceVehicleKind, UnitStatus, WeaponKind } from './types';
+import { syncHumanoidArsenalVisuals } from './vehicleModels';
 import { normalizeAngle } from './vehiclePhysics';
 import { SimVfxManager, stepRagdollPhysics, triggerRagdoll } from './vfx';
 
@@ -364,7 +365,14 @@ export class CombatSystem {
 
       // 3) Foot Assailants (crime-linked & standalone)
       for (const as of assailants) {
-        if (!as.alive || as.inVehicle) continue;
+        if (
+          !as.alive ||
+          as.inVehicle ||
+          as.custodyState === 'in_cruiser' ||
+          as.custodyState === 'booked'
+        ) {
+          continue;
+        }
         const res = testHitAndPush(as.pos, v);
         if (!res.hit) continue;
 
@@ -376,6 +384,8 @@ export class CombatSystem {
 
           if (knockedOut) {
             as.alive = false;
+            as.cuffedByOfficerId = null;
+            as.escortingOfficerId = null;
             onSuspectNeutralized?.(as);
             if (as.rig.threatRing) as.rig.threatRing.visible = false;
             if (as.rig.muzzleFlash) as.rig.muzzleFlash.visible = false;
@@ -435,11 +445,11 @@ export class CombatSystem {
       });
     }
     for (const a of assailants) {
-      if (a.inVehicle) continue;
+      if (a.inVehicle || a.custodyState === 'in_cruiser' || a.custodyState === 'booked') continue;
       entries.push({
         pos: a.pos,
         root: a.rig.root,
-        mobile: a.alive && !a.ragdoll.active,
+        mobile: a.alive && !a.ragdoll.active && a.custodyState !== 'cuffed',
         yAdd: 0,
       });
     }
@@ -510,15 +520,16 @@ export class CombatSystem {
     let desiredX = goalX - pos.x;
     let desiredZ = goalZ - pos.z;
 
+    const movedSinceLast = Math.hypot(pos.x - nav.lastPos.x, pos.z - nav.lastPos.z);
+    if (speed > 0.4 && movedSinceLast < speed * dt * 0.18) {
+      nav.stuckTimer += dt;
+    } else {
+      nav.stuckTimer = Math.max(0, nav.stuckTimer - dt * 2);
+    }
+    nav.lastPos.copy(pos);
+
     if (footNav && distToGoal > 1.5) {
       const goalMovedSq = (goalX - nav.goalX) ** 2 + (goalZ - nav.goalZ) ** 2;
-      const movedSinceLast = Math.hypot(pos.x - nav.lastPos.x, pos.z - nav.lastPos.z);
-      if (speed > 0.4 && movedSinceLast < speed * dt * 0.18) {
-        nav.stuckTimer += dt;
-      } else {
-        nav.stuckTimer = Math.max(0, nav.stuckTimer - dt * 2);
-      }
-      nav.lastPos.copy(pos);
 
       if (
         nav.path.length === 0 ||
@@ -555,6 +566,10 @@ export class CombatSystem {
         desiredX = activeWp.x - pos.x;
         desiredZ = activeWp.z - pos.z;
       }
+    } else if (nav.stuckTimer > 0.85) {
+      nav.avoidSign = nav.avoidSign === 1 ? -1 : 1;
+      nav.avoidTimer = 1.6;
+      nav.stuckTimer = 0;
     }
 
     const avoid = computeFootSteeringAndAvoidance({
@@ -594,6 +609,7 @@ export class CombatSystem {
     knownTargetPos?: THREE.Vector3,
     footNav?: FootNavGrid | null,
     allVehicles: AvoidanceVehicleProxy[] = [],
+    onSuspectArrested?: (assailant: AssailantActor, officer: OfficerActor) => void,
   ): void {
     if (!this.weapons || (!this.world && !this.map)) return;
     const world = this.surfaceSource;
@@ -706,6 +722,104 @@ export class CombatSystem {
       return;
     }
 
+    const shouldArrest =
+      targetAssailant.alive &&
+      targetAssailant.custodyState !== 'cuffed' &&
+      targetAssailant.custodyState !== 'in_cruiser' &&
+      targetAssailant.custodyState !== 'booked' &&
+      (targetAssailant.custodyState === 'surrendering' ||
+        targetAssailant.arsenal === 'unarmed' ||
+        ((targetAssailant.arsenal === 'knife' || targetAssailant.arsenal === 'bat') &&
+          targetAssailant.hp < 52));
+
+    if (shouldArrest && !off.isHeavy) {
+      // One primary arresting officer closes in to cuff while partner keeps lethal cover
+      const partnerCanShootCover =
+        idx > 0 &&
+        targetAssailant.custodyState !== 'surrendering' &&
+        targetAssailant.arsenal !== 'unarmed' &&
+        actualDist > 3.2;
+
+      if (!partnerCanShootCover) {
+        off.activeGoal = 'ARREST_SUSPECT';
+        if (off.rig.muzzleFlash) off.rig.muzzleFlash.visible = false;
+        const aimYaw = Math.atan2(actualDx, actualDz);
+        off.yaw = normalizeAngle(
+          off.yaw + THREE.MathUtils.clamp(normalizeAngle(aimYaw - off.yaw), -11 * dt, 11 * dt),
+        );
+
+        if (actualDist <= 1.38) {
+          off.velX = THREE.MathUtils.damp(off.velX, 0, 14, dt);
+          off.velZ = THREE.MathUtils.damp(off.velZ, 0, 14, dt);
+          off.cuffingSuspectId = targetAssailant.id;
+          off.cuffProgress = (off.cuffProgress ?? 0) + dt;
+          off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
+          stepHumanoidAnim(off.rig, off.anim, 'arrest_cuff', { dt });
+          off.rig.root.position.copy(off.pos);
+          off.rig.root.rotation.set(0, off.yaw, 0);
+
+          if (off.cuffProgress >= 1.15) {
+            targetAssailant.custodyState = 'cuffed';
+            targetAssailant.cuffedByOfficerId = off.id;
+            targetAssailant.escortingOfficerId = off.id;
+            targetAssailant.velX = 0;
+            targetAssailant.velZ = 0;
+            targetAssailant.ragdoll.active = false;
+            if (targetAssailant.rig.threatRing) targetAssailant.rig.threatRing.visible = false;
+            if (targetAssailant.rig.muzzleFlash) targetAssailant.rig.muzzleFlash.visible = false;
+            syncHumanoidArsenalVisuals(targetAssailant.rig, targetAssailant.arsenal, 'cuffed');
+            off.cuffProgress = 0;
+            off.cuffingSuspectId = null;
+            off.escortingSuspectId = targetAssailant.id;
+            onSuspectArrested?.(targetAssailant, off);
+          }
+          return;
+        }
+
+        off.cuffProgress = 0;
+        off.cuffingSuspectId = null;
+        const arrestGoal = hasLos ? targetAssailant.pos : beliefPos;
+        const navDir = this.steerActorAlongNavGoal(
+          off.id,
+          off.pos,
+          off.footNav,
+          arrestGoal.x,
+          arrestGoal.z,
+          4.5,
+          0.45,
+          staticBvh,
+          footNav,
+          allVehicles,
+          dt,
+        );
+        const approachSpd = navDir.distToGoal > 1.2 ? 4.5 : 0;
+        off.velX = THREE.MathUtils.damp(off.velX, navDir.dirX * approachSpd, 10, dt);
+        off.velZ = THREE.MathUtils.damp(off.velZ, navDir.dirZ * approachSpd, 10, dt);
+        const actSpd = Math.hypot(off.velX, off.velZ);
+        if (actSpd > 0.15) {
+          off.pos.x += off.velX * dt;
+          off.pos.z += off.velZ * dt;
+          resolveHumanoidWithVehiclesAndEnv(off.pos, 0.44, staticBvh, allVehicles);
+          off.walkPhase += dt * Math.max(4.5, actSpd * 2.5);
+        }
+        off.pos.y = getSurfaceHeight(off.pos.x, off.pos.z, world);
+        stepHumanoidAnim(
+          off.rig,
+          off.anim,
+          actSpd > 3.6 ? 'run' : actSpd > 0.2 ? 'walk' : 'idle',
+          {
+            phase: off.walkPhase,
+            dt,
+          },
+        );
+        off.rig.root.position.copy(off.pos);
+        off.rig.root.rotation.set(0, off.yaw, 0);
+        return;
+      }
+    }
+
+    off.cuffProgress = 0;
+    off.cuffingSuspectId = null;
     off.activeGoal = 'ENGAGE_COMBAT';
     const aimYaw = Math.atan2(ux, uz);
     off.yaw = normalizeAngle(
@@ -1124,6 +1238,8 @@ export class CombatSystem {
     const world = this.surfaceSource;
     const roamBound = Math.max(120, this.mapHalfSize - 35);
 
+    syncHumanoidArsenalVisuals(assailant.rig, assailant.arsenal, assailant.custodyState);
+
     if (assailant.muzzleTimer > 0) {
       assailant.muzzleTimer -= dt;
       if (assailant.muzzleTimer <= 0 && assailant.rig.muzzleFlash) {
@@ -1131,15 +1247,33 @@ export class CombatSystem {
       }
     }
 
+    if (assailant.meleeCooldown > 0) {
+      assailant.meleeCooldown = Math.max(0, assailant.meleeCooldown - dt);
+    }
+
     if (assailant.rig.threatRing) {
-      assailant.rig.threatRing.visible = assailant.alive && !assailant.inVehicle;
-      if (assailant.rig.threatRing.visible) {
-        const s = 1 + Math.sin(simTime * 5) * 0.12;
+      const showRing =
+        assailant.alive &&
+        !assailant.inVehicle &&
+        (assailant.custodyState === 'free' || assailant.custodyState === 'surrendering');
+      assailant.rig.threatRing.visible = showRing;
+      if (showRing) {
+        const s =
+          assailant.custodyState === 'surrendering'
+            ? 0.88 + Math.sin(simTime * 3) * 0.05
+            : 1 + Math.sin(simTime * 5) * 0.12;
         assailant.rig.threatRing.scale.set(s, s, 1);
       }
     }
 
-    if (assailant.inVehicle) return;
+    if (
+      assailant.inVehicle ||
+      assailant.custodyState === 'in_cruiser' ||
+      assailant.custodyState === 'booked'
+    ) {
+      if (assailant.rig.muzzleFlash) assailant.rig.muzzleFlash.visible = false;
+      return;
+    }
 
     if (!assailant.alive) {
       if (assailant.ragdoll.active) {
@@ -1149,6 +1283,18 @@ export class CombatSystem {
         assailant.rig.root.position.copy(assailant.pos);
         assailant.rig.root.rotation.set(Math.PI * 0.5, assailant.yaw, 0);
         stepHumanoidAnim(assailant.rig, assailant.anim, 'dead_flat', { dt, snap: true });
+      }
+      return;
+    }
+
+    if (assailant.custodyState === 'cuffed') {
+      if (!assailant.escortingOfficerId) {
+        assailant.velX = 0;
+        assailant.velZ = 0;
+        assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
+        stepHumanoidAnim(assailant.rig, assailant.anim, 'cuffed_idle', { dt });
+        assailant.rig.root.position.copy(assailant.pos);
+        assailant.rig.root.rotation.set(0, assailant.yaw, 0);
       }
       return;
     }
@@ -1180,6 +1326,24 @@ export class CombatSystem {
 
     assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
 
+    if (assailant.custodyState === 'surrendering') {
+      assailant.velX = 0;
+      assailant.velZ = 0;
+      if (targetOfficer) {
+        const aimYaw = Math.atan2(
+          targetOfficer.pos.x - assailant.pos.x,
+          targetOfficer.pos.z - assailant.pos.z,
+        );
+        assailant.yaw = normalizeAngle(
+          assailant.yaw + THREE.MathUtils.clamp(normalizeAngle(aimYaw - assailant.yaw), -8 * dt, 8 * dt),
+        );
+      }
+      stepHumanoidAnim(assailant.rig, assailant.anim, 'surrender_hands', { dt });
+      assailant.rig.root.position.copy(assailant.pos);
+      assailant.rig.root.rotation.set(0, assailant.yaw, 0);
+      return;
+    }
+
     if (targetOfficer && minD < 48 * 48) {
       const dx = targetOfficer.pos.x - assailant.pos.x;
       const dz = targetOfficer.pos.z - assailant.pos.z;
@@ -1192,6 +1356,136 @@ export class CombatSystem {
         targetOfficer.pos.x,
         targetOfficer.pos.z,
       ).clear;
+
+      // Unarmed suspects flee or surrender under pressure instead of shooting
+      if (assailant.arsenal === 'unarmed') {
+        if (dist < 4.5 || assailant.hp < 72 || (dist < 11.5 && this.rng() < 0.015)) {
+          assailant.custodyState = 'surrendering';
+          assailant.surrenderTimer = 0;
+          syncHumanoidArsenalVisuals(assailant.rig, assailant.arsenal, 'surrendering');
+          stepHumanoidAnim(assailant.rig, assailant.anim, 'surrender_hands', { dt });
+          return;
+        }
+        if (assailant.footNav.avoidTimer > 0) {
+          assailant.footNav.avoidTimer = Math.max(0, assailant.footNav.avoidTimer - dt);
+        }
+        const fleeSteer = computeFootSteeringAndAvoidance({
+          selfId: assailant.id,
+          pos: assailant.pos,
+          desiredDirX: -ux,
+          desiredDirZ: -uz,
+          speed: 4.5,
+          staticBvh,
+          vehicles: allVehicles,
+          prevSideSign: assailant.footNav.avoidTimer > 0 ? assailant.footNav.avoidSign : undefined,
+        });
+        if (fleeSteer.avoided) {
+          assailant.footNav.avoidSign = fleeSteer.chosenSideSign;
+          assailant.footNav.avoidTimer = 1.1;
+        }
+        const fleeSpd = 4.5 * fleeSteer.speedScale;
+        assailant.velX = THREE.MathUtils.damp(assailant.velX, fleeSteer.dirX * fleeSpd, 9.5, dt);
+        assailant.velZ = THREE.MathUtils.damp(assailant.velZ, fleeSteer.dirZ * fleeSpd, 9.5, dt);
+        const fSpd = Math.hypot(assailant.velX, assailant.velZ);
+        if (fSpd > 0.2) {
+          const fYaw = Math.atan2(assailant.velX, assailant.velZ);
+          assailant.yaw = normalizeAngle(
+            assailant.yaw + THREE.MathUtils.clamp(normalizeAngle(fYaw - assailant.yaw), -9 * dt, 9 * dt),
+          );
+          assailant.pos.x += assailant.velX * dt;
+          assailant.pos.z += assailant.velZ * dt;
+          resolveHumanoidWithVehiclesAndEnv(assailant.pos, 0.5, staticBvh, allVehicles);
+          assailant.pos.x = THREE.MathUtils.clamp(assailant.pos.x, -roamBound, roamBound);
+          assailant.pos.z = THREE.MathUtils.clamp(assailant.pos.z, -roamBound, roamBound);
+          assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
+          assailant.walkPhase += dt * fSpd * 2.8;
+        }
+        stepHumanoidAnim(assailant.rig, assailant.anim, fSpd > 3.6 ? 'run' : 'walk', {
+          phase: assailant.walkPhase,
+          dt,
+        });
+        assailant.rig.root.position.copy(assailant.pos);
+        assailant.rig.root.rotation.set(0, assailant.yaw, 0);
+        return;
+      }
+
+      // Knife & Bat melee suspects charge or yield if badly injured
+      if (assailant.arsenal === 'knife' || assailant.arsenal === 'bat') {
+        if (assailant.hp < 34 && dist < 9.5) {
+          assailant.custodyState = 'surrendering';
+          syncHumanoidArsenalVisuals(assailant.rig, assailant.arsenal, 'surrendering');
+          stepHumanoidAnim(assailant.rig, assailant.anim, 'surrender_hands', { dt });
+          return;
+        }
+
+        const aimYaw = Math.atan2(ux, uz);
+        assailant.yaw = normalizeAngle(
+          assailant.yaw + THREE.MathUtils.clamp(normalizeAngle(aimYaw - assailant.yaw), -10 * dt, 10 * dt),
+        );
+
+        if (dist <= 1.75) {
+          assailant.velX = THREE.MathUtils.damp(assailant.velX, 0, 12, dt);
+          assailant.velZ = THREE.MathUtils.damp(assailant.velZ, 0, 12, dt);
+          stepHumanoidAnim(assailant.rig, assailant.anim, 'melee_strike', { dt });
+          if (assailant.meleeCooldown <= 0) {
+            assailant.meleeCooldown = 1.05 + this.rng() * 0.35;
+            const rawMelee = assailant.arsenal === 'knife' ? 16 : 13;
+            const finalDmg = targetOfficer.armor > 0 ? Math.max(4, rawMelee * 0.6) : rawMelee;
+            targetOfficer.hp = Math.max(0, targetOfficer.hp - finalDmg);
+            const fearResist = targetOfficer.isHeavy ? 0.24 : 1.0;
+            targetOfficer.morale = Math.max(0, targetOfficer.morale - 20 * (0.4 + cowardiceLevel) * fearResist);
+            targetOfficer.underFireTimer = Math.max(targetOfficer.underFireTimer ?? 0, 2.2);
+            stepOfficerMoraleAndCowardice(targetOfficer, 0, 0);
+            this.vfx.spawnBloodImpact(
+              targetOfficer.pos.x,
+              targetOfficer.pos.y + 1.1,
+              targetOfficer.pos.z,
+              ux,
+              uz,
+              0.9,
+              targetOfficer.hp <= 0,
+            );
+            playBoundAudioEvent(audio, this.config, 'ped_impact', targetOfficer.pos);
+            if (targetOfficer.hp <= 0) {
+              triggerRagdoll(targetOfficer.ragdoll, this.rng, ux * 3.8, 2.0, uz * 3.8, 999);
+            }
+          }
+        } else {
+          const rushSpd = 4.65;
+          const navDir = footNav
+            ? this.steerActorAlongNavGoal(
+                assailant.id,
+                assailant.pos,
+                assailant.footNav,
+                targetOfficer.pos.x,
+                targetOfficer.pos.z,
+                rushSpd,
+                0.5,
+                staticBvh,
+                footNav,
+                allVehicles,
+                dt,
+              )
+            : { dirX: ux, dirZ: uz, distToGoal: dist };
+          assailant.velX = THREE.MathUtils.damp(assailant.velX, navDir.dirX * rushSpd, 10, dt);
+          assailant.velZ = THREE.MathUtils.damp(assailant.velZ, navDir.dirZ * rushSpd, 10, dt);
+          const mSpd = Math.hypot(assailant.velX, assailant.velZ);
+          assailant.pos.x += assailant.velX * dt;
+          assailant.pos.z += assailant.velZ * dt;
+          resolveHumanoidWithVehiclesAndEnv(assailant.pos, 0.48, staticBvh, allVehicles);
+          assailant.pos.x = THREE.MathUtils.clamp(assailant.pos.x, -roamBound, roamBound);
+          assailant.pos.z = THREE.MathUtils.clamp(assailant.pos.z, -roamBound, roamBound);
+          assailant.pos.y = getSurfaceHeight(assailant.pos.x, assailant.pos.z, world);
+          assailant.walkPhase += dt * Math.max(4.5, mSpd * 2.7);
+          stepHumanoidAnim(assailant.rig, assailant.anim, mSpd > 3.6 ? 'run' : 'walk', {
+            phase: assailant.walkPhase,
+            dt,
+          });
+        }
+        assailant.rig.root.position.copy(assailant.pos);
+        assailant.rig.root.rotation.set(0, assailant.yaw, 0);
+        return;
+      }
 
       const aimYaw = Math.atan2(ux, uz);
       assailant.yaw = normalizeAngle(
@@ -1570,7 +1864,15 @@ export class CombatSystem {
 
       if (!destroyed && !tr.isSuspect) {
         for (const as of assailants) {
-          if (!as.alive || as.inVehicle) continue;
+          if (
+            !as.alive ||
+            as.inVehicle ||
+            as.custodyState === 'cuffed' ||
+            as.custodyState === 'in_cruiser' ||
+            as.custodyState === 'booked'
+          ) {
+            continue;
+          }
           const hit = segmentHitsHumanoid(p0, p1, as.pos, 0.56, 1.88);
           if (hit.hit) {
             const vLen = Math.hypot(tr.vel.x, tr.vel.z) || 1;
@@ -1612,6 +1914,8 @@ export class CombatSystem {
 
             if (as.hp <= 0 && as.alive) {
               as.alive = false;
+              as.cuffedByOfficerId = null;
+              as.escortingOfficerId = null;
               onSuspectNeutralized(as);
               if (as.rig.threatRing) as.rig.threatRing.visible = false;
               if (as.rig.muzzleFlash) as.rig.muzzleFlash.visible = false;
@@ -1623,6 +1927,18 @@ export class CombatSystem {
                 dirZ * 6.5,
                 999,
               );
+            } else if (
+              as.alive &&
+              as.custodyState === 'free' &&
+              as.hp > 0 &&
+              as.hp < 36 &&
+              (as.arsenal !== 'rifle' || this.rng() < 0.4) &&
+              this.rng() < 0.55
+            ) {
+              as.custodyState = 'surrendering';
+              as.surrenderTimer = 0;
+              if (as.rig.muzzleFlash) as.rig.muzzleFlash.visible = false;
+              syncHumanoidArsenalVisuals(as.rig, as.arsenal, 'surrendering');
             }
             destroyed = true;
             break;

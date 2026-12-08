@@ -26,14 +26,17 @@ import { AIDebugVisualizer } from './debugVisualizer';
 import { DevEditorController, DevEditorState } from './devEditorController';
 import { eventBindingStore, playBoundAudioEvent } from './eventBindings';
 import { FootNavGrid } from './footNav';
+import { registerJsonHumanoidAnimations } from './humanoidAnim';
 import { keybindStore } from './keybinds';
 import { assetIdToLightbarMode, lightbarModeToAssetId } from './lightbarSystem';
 import { updateNailMats } from './nailMatSystem';
 import {
   assignOfficerToUnitSeat,
   buildAllVehicleProxies,
+  buildSeatStatesFromRig,
   dismountUnit,
   ejectOfficerFromSeat,
+  ejectPrisonerFromSeat,
   resetOfficerPose,
   spawnPoliceUnits,
   updatePoliceUnits,
@@ -43,12 +46,15 @@ import { disposeGroupContents, SceneWorldHierarchy } from './sceneHierarchy';
 import {
   ActiveCrime,
   AssailantActor,
+  canUnitOperateLights,
+  canUnitOperateSiren,
   CivilianVehicle,
   createActorTraits,
   createFootNavState,
   createHumanoidAnimState,
   createOfficerSideQuestState,
   createPedSideQuestState,
+  hasActiveDriver,
   NailMatActor,
   OfficerActor,
   PedestrianActor,
@@ -80,6 +86,7 @@ import {
   CrimeSummary,
   DrivingMode,
   LightbarMode,
+  LightbarStage,
   OfficerSummary,
   PaintSwatchSummary,
   PoliceVehicleKind,
@@ -91,6 +98,7 @@ import {
   SimSnapshot,
   SirenPattern,
   UnitStatus,
+  UnitSummary,
   WeatherCondition,
   WorldEntityKind,
   WorldEntitySummary,
@@ -100,6 +108,7 @@ import {
   createHumanoid,
   createPoliceCruiser,
   disposeLiveryTextureCache,
+  syncHumanoidArsenalVisuals,
 } from './vehicleModels';
 import {
   createVehicleDynState,
@@ -233,7 +242,9 @@ export class PoliceSimEngine {
   private experimentalComplexMeshes = false;
   private simSpeed: 1 | 2 = 1;
   private neutralizedCount = 0;
+  private arrestedCount = 0;
   private casualtyCount = 0;
+  private fleetLightbarStage: LightbarStage | undefined;
 
   private crimeCheckAccum = 0;
   private crimeCooldownTimer = 0;
@@ -490,6 +501,8 @@ export class PoliceSimEngine {
     );
 
     this.casualtyCount = 0;
+    this.arrestedCount = 0;
+    registerJsonHumanoidAnimations(assets.animations);
     this.paintPalette = config.vehicles.paintPalette.map((sw) => ({
       id: sw.id,
       label: sw.label,
@@ -668,6 +681,7 @@ export class PoliceSimEngine {
     this.clearPersistentRemains();
     this.crimes = [];
     this.nailMats = [];
+    this.arrestedCount = 0;
     this.clickables = [];
     this.hierarchy.clearAllLayers();
     this.vfx.configure(this.textures, this.assets.map);
@@ -907,7 +921,10 @@ export class PoliceSimEngine {
     crime: ActiveCrime,
     assailantsById: Map<string, AssailantActor>,
   ): boolean {
-    return crime.assailantRefs.some((aid) => assailantsById.get(aid)?.alive);
+    return crime.assailantRefs.some((aid) => {
+      const a = assailantsById.get(aid);
+      return Boolean(a && a.alive && a.custodyState !== 'booked');
+    });
   }
 
   public rebuildDynamicActors(): void {
@@ -920,6 +937,7 @@ export class PoliceSimEngine {
     this.assailants = [];
     this.officers = [];
     this.nailMats = [];
+    this.arrestedCount = 0;
     this.clickables = [];
     disposeGroupContents(this.hierarchy.entitiesRoot);
 
@@ -1035,6 +1053,100 @@ export class PoliceSimEngine {
     const unit = this.units.find((u) => u.id === unitId);
     if (!unit) return;
     unit.lightbarId = lightbarId;
+    this.emitSnapshot();
+  }
+
+  public setUnitLightbarStage(unitId: string, stage: LightbarStage): void {
+    const unit = this.units.find((u) => u.id === unitId);
+    if (!unit) return;
+    const officersById = this.getOfficersById();
+    if (stage !== 'off' && !canUnitOperateLights(unit, officersById)) {
+      return;
+    }
+    unit.lightbarUserOverride = true;
+    unit.lightbarStage = stage;
+    unit.lightsActive = stage !== 'off';
+    if (stage === 'off') {
+      unit.takedownsOn = false;
+      unit.alleyOn = false;
+      unit.advisorOn = false;
+      unit.sirensActive = false;
+    } else if (stage === 'scene_flood') {
+      unit.takedownsOn = true;
+      unit.alleyOn = true;
+    } else if (stage === 'rear_amber') {
+      unit.advisorOn = true;
+    }
+    this.emitSnapshot();
+  }
+
+  public resetUnitLightbarAuto(unitId: string): void {
+    const unit = this.units.find((u) => u.id === unitId);
+    if (!unit) return;
+    unit.lightbarUserOverride = false;
+    this.emitSnapshot();
+  }
+
+  public setFleetLightbarStage(stage: LightbarStage | null): void {
+    this.fleetLightbarStage = stage ?? undefined;
+    const officersById = this.getOfficersById();
+    for (const u of this.units) {
+      if (stage === null) {
+        u.lightbarUserOverride = false;
+      } else if (stage === 'off' || canUnitOperateLights(u, officersById)) {
+        u.lightbarUserOverride = true;
+        u.lightbarStage = stage;
+        u.lightsActive = stage !== 'off';
+        if (stage === 'off') {
+          u.takedownsOn = false;
+          u.alleyOn = false;
+          u.advisorOn = false;
+          u.sirensActive = false;
+        }
+      }
+    }
+    this.emitSnapshot();
+  }
+
+  public toggleUnitTakedowns(unitId: string): void {
+    const unit = this.units.find((u) => u.id === unitId);
+    if (!unit) return;
+    const officersById = this.getOfficersById();
+    if (!unit.takedownsOn && !canUnitOperateLights(unit, officersById)) return;
+    unit.lightbarUserOverride = true;
+    unit.takedownsOn = !unit.takedownsOn;
+    if (unit.takedownsOn && unit.lightbarStage === 'off') {
+      unit.lightbarStage = 'cruise';
+      unit.lightsActive = true;
+    }
+    this.emitSnapshot();
+  }
+
+  public toggleUnitAlleyLights(unitId: string): void {
+    const unit = this.units.find((u) => u.id === unitId);
+    if (!unit) return;
+    const officersById = this.getOfficersById();
+    if (!unit.alleyOn && !canUnitOperateLights(unit, officersById)) return;
+    unit.lightbarUserOverride = true;
+    unit.alleyOn = !unit.alleyOn;
+    if (unit.alleyOn && unit.lightbarStage === 'off') {
+      unit.lightbarStage = 'cruise';
+      unit.lightsActive = true;
+    }
+    this.emitSnapshot();
+  }
+
+  public toggleUnitTrafficAdvisor(unitId: string): void {
+    const unit = this.units.find((u) => u.id === unitId);
+    if (!unit) return;
+    const officersById = this.getOfficersById();
+    if (!unit.advisorOn && !canUnitOperateLights(unit, officersById)) return;
+    unit.lightbarUserOverride = true;
+    unit.advisorOn = !unit.advisorOn;
+    if (unit.advisorOn && unit.lightbarStage === 'off') {
+      unit.lightbarStage = 'rear_amber';
+      unit.lightsActive = true;
+    }
     this.emitSnapshot();
   }
 
@@ -1448,11 +1560,13 @@ export class PoliceSimEngine {
         assailants: this.assailants,
         assailantsById,
         pedestrians: this.pedestrians,
+        nailMats: this.nailMats,
         allVehicles,
         roadGraph,
         footNav: this.footNav,
         staticBvh: this.staticBvh,
         persistentWrecks: this.persistentWrecks,
+        persistentCorpses: this.persistentCorpses,
         config,
         map,
         lightbars: this.assets?.lightbars,
@@ -1465,6 +1579,14 @@ export class PoliceSimEngine {
         cowardiceLevel: this.cowardiceLevel,
         simTime: this.simTime,
         rng: this.simRng,
+        onPrisonerBooked: (suspect, unit) => {
+          this.arrestedCount++;
+          simEventLog.info(
+            'dispatch',
+            `${unit.callsign} booked suspect (${suspect.wantedReason})`,
+            `Wanted ${'★'.repeat(suspect.wantedLevel)} • Total Arrested: ${this.arrestedCount}`,
+          );
+        },
       },
       dt,
     );
@@ -1737,6 +1859,7 @@ export class PoliceSimEngine {
       assailantsById,
       pedestrians: this.pedestrians,
       roadGraph: this.roadGraph,
+      simTime: this.simTime,
     });
     this.devEditor?.update(rawDt);
 
@@ -2133,7 +2256,7 @@ export class PoliceSimEngine {
     const officersById = this.getOfficersById();
     const assailantsById = this.getAssailantsById();
 
-    const unitsSummary = this.units.map((u) => {
+    const unitsSummary: UnitSummary[] = this.units.map((u) => {
       const crew = resolveUnitOfficers(u, officersById);
       const avgMorale =
         crew.length > 0
@@ -2144,6 +2267,10 @@ export class PoliceSimEngine {
       ).length;
       const downedOfficers = crew.filter((o) => o.hp <= 0).length;
       const seatedCount = u.seats.filter((s) => s.occupantOfficerId !== null).length;
+      const prisonerCount = u.seats.filter((s) => s.occupantSuspectId !== null).length;
+      const hasDriver = hasActiveDriver(u, officersById);
+      const canOperateLights = canUnitOperateLights(u, officersById);
+      const canOperateSiren = canUnitOperateSiren(u, officersById);
       return {
         id: u.id,
         callsign: u.callsign,
@@ -2172,6 +2299,27 @@ export class PoliceSimEngine {
         reversing: u.reverseTimer > 0,
         seatedCount,
         seatCapacity: u.seats.length,
+        lightbarStage: u.lightbarStage,
+        takedownsOn: u.takedownsOn,
+        alleyOn: u.alleyOn,
+        advisorOn: u.advisorOn,
+        hasDriver,
+        canOperateLights,
+        canOperateSiren,
+        prisonerCount,
+        seats: u.seats.map((s) => ({
+          slotIndex: s.slotIndex,
+          role: s.role,
+          occupiedByKind: s.occupantOfficerId
+            ? 'officer'
+            : s.occupantSuspectId
+            ? 'prisoner'
+            : null,
+          occupantId: s.occupantOfficerId ?? s.occupantSuspectId,
+          canDrive: s.capabilities.canDrive,
+          allowOfficer: s.capabilities.allowOfficer,
+          allowPrisoner: s.capabilities.allowPrisoner,
+        })),
       };
     });
 
@@ -2234,6 +2382,10 @@ export class PoliceSimEngine {
         suspectAlive: anyAlive,
         suspectHp: Math.round(primarySuspect?.hp ?? 0),
         suspectWeaponKind: primarySuspect?.weaponKind ?? 'pistol',
+        suspectArsenal: primarySuspect?.arsenal ?? (c.inVehiclePursuit ? 'pistol' : 'unarmed'),
+        wantedLevel: primarySuspect?.wantedLevel ?? 2,
+        wantedReason: primarySuspect?.wantedReason ?? c.type,
+        custodyState: primarySuspect?.custodyState ?? 'free',
         inVehiclePursuit: c.inVehiclePursuit,
         vehicleHp: Math.round(c.vehicleHp),
         assignedUnitCallsign: assigned ? assigned.callsign : null,
@@ -2378,6 +2530,7 @@ export class PoliceSimEngine {
       officers: officersSummary,
       activeCrimes: crimesSummary,
       neutralizedCount: this.neutralizedCount,
+      arrestedCount: this.arrestedCount,
       casualtyCount: this.casualtyCount,
       debrisCount: this.crashPhysics.getDebrisCount(),
       persistentWreckCount: this.persistentWrecks.length,
@@ -2388,6 +2541,7 @@ export class PoliceSimEngine {
       selectedUnitId: this.selectedUnitId,
       selectedOfficerId: this.selectedOfficerId,
       lightbarMode: this.lightbarMode,
+      fleetLightbarStage: this.fleetLightbarStage,
       activeLightbarId: this.activeLightbarId,
       availableLightbars: this.assets
         ? Object.values(this.assets.lightbars).map((lb) => ({ id: lb.id, name: lb.name }))
@@ -2456,6 +2610,7 @@ export class PoliceSimEngine {
       assailantsById: this.getAssailantsById(),
       pedestrians: this.pedestrians,
       roadGraph: this.roadGraph,
+      simTime: this.simTime,
     });
   }
 
@@ -2528,23 +2683,33 @@ export class PoliceSimEngine {
     }
 
     for (const as of this.assailants) {
+      const custodyLabel =
+        !as.alive
+          ? 'Neutralized'
+          : as.custodyState === 'booked'
+          ? 'Booked'
+          : as.custodyState === 'in_cruiser'
+          ? `In Cruiser (${as.occupiedUnitId ?? 'unit'})`
+          : as.custodyState === 'cuffed'
+          ? 'Handcuffed'
+          : as.custodyState === 'surrendering'
+          ? 'Surrendering'
+          : as.inVehicle
+          ? 'In Getaway Vehicle'
+          : `Hostile (${as.arsenal.toUpperCase()})`;
       out.push({
         uid: `assailant:${as.id}`,
         kind: 'assailant',
         id: as.id,
-        label: `Assailant (${as.weaponKind.toUpperCase()}) • ${as.id}`,
-        statusText: !as.alive
-          ? 'Neutralized'
-          : as.inVehicle
-          ? 'In Getaway Vehicle'
-          : 'Armed / Hostile',
+        label: `Suspect (${as.arsenal.toUpperCase()}) • ${as.id}`,
+        statusText: `${'★'.repeat(as.wantedLevel)} • ${custodyLabel}`,
         x: Math.round(as.pos.x * 100) / 100,
         y: Math.round(as.pos.y * 100) / 100,
         z: Math.round(as.pos.z * 100) / 100,
         yaw: Math.round(as.yaw * 1000) / 1000,
         hp: Math.round(as.hp),
         maxHp: as.maxHp,
-        extra: as.crimeId ?? 'Standalone',
+        extra: `${as.wantedReason}${as.crimeId ? ` • ${as.crimeId}` : ''}`,
       });
     }
 
@@ -2845,6 +3010,16 @@ export class PoliceSimEngine {
         armor: maxArmor,
         maxArmor,
         weaponKind,
+        arsenal: weaponKind,
+        wantedLevel: weaponKind === 'rifle' ? 4 : 3,
+        wantedReason: weaponKind === 'rifle' ? 'Armed Suspect (Rifle)' : 'Armed Suspect (Pistol)',
+        custodyState: 'free',
+        cuffedByOfficerId: null,
+        escortingOfficerId: null,
+        occupiedUnitId: null,
+        occupiedSeatIndex: null,
+        surrenderTimer: 0,
+        meleeCooldown: 0,
         alive: true,
         inVehicle: false,
         ammo: this.config.weapons[weaponKind].magSize,
@@ -2865,6 +3040,7 @@ export class PoliceSimEngine {
         velX: 0,
         velZ: 0,
       };
+      syncHumanoidArsenalVisuals(assailant.rig, assailant.arsenal, assailant.custodyState);
       this.assailants.push(assailant);
       this.emitSnapshot();
       return this.getWorldEntitiesSnapshot().find((e) => e.id === id) ?? null;
@@ -3027,23 +3203,7 @@ export class PoliceSimEngine {
     const maxArmor = vehicleKind === 'apc' ? 150 : isHeavy ? 120 : 45;
     const magSize = this.config.weapons[weaponKind].magSize;
 
-    const seats = rig.seats.map((s, idx) => ({
-      slotIndex: idx,
-      role: s.spec.role,
-      spec: s.spec,
-      localOffset: s.localOffset.clone(),
-      enterOffset: new THREE.Vector3(
-        ...(s.spec.enterOffset ?? [s.localOffset.x >= 0 ? 1.45 : -1.45, 0, s.localOffset.z]),
-      ),
-      exitOffset: new THREE.Vector3(
-        ...(s.spec.exitOffset ?? [s.localOffset.x >= 0 ? 1.45 : -1.45, 0, s.localOffset.z]),
-      ),
-      hingePartId: s.spec.hingePartId,
-      hingeRef: s.spec.hingePartId ? rig.hinges[s.spec.hingePartId] : undefined,
-      seatedPitch: s.spec.seatedPitch ?? -1.48,
-      occupantOfficerId: null as string | null,
-      doorOpenTimer: 0,
-    }));
+    const seats = buildSeatStatesFromRig(rig.seats, rig.hinges);
 
     const unit: PoliceUnit = {
       id,
@@ -3076,8 +3236,14 @@ export class PoliceSimEngine {
       mountTimer: 0,
       immobilized: false,
       immobilizeTilt: 0,
-      lightsActive: false,
+      lightsActive: Boolean(this.fleetLightbarStage && this.fleetLightbarStage !== 'off'),
       sirensActive: false,
+      lightbarStage: this.fleetLightbarStage ?? 'off',
+      lightbarUserOverride: Boolean(this.fleetLightbarStage),
+      takedownsOn: this.fleetLightbarStage === 'scene_flood',
+      alleyOn: this.fleetLightbarStage === 'scene_flood',
+      advisorOn: this.fleetLightbarStage === 'rear_amber',
+      retreatingToStation: false,
       waypoints: [],
       waypointIndex: 0,
       repathTimer: 0,
@@ -3109,9 +3275,17 @@ export class PoliceSimEngine {
       patrolPauseTimer: 0,
       sceneSecureTimer: 0,
       bayBlockedTimer: 0,
+      investigateScenePos: null,
+      investigateTimer: 0,
+      investigateWaypoints: [],
+      investigateIdx: 0,
+      searchWaypoints: [],
+      searchIdx: 0,
+      searchTimer: 0,
     };
 
-    const crewCount = Math.min(2, Math.max(1, seats.length || 2));
+    const officerSeatCapacity = seats.filter((s) => s.capabilities.allowOfficer).length;
+    const crewCount = Math.min(2, Math.max(1, officerSeatCapacity || 2));
     for (let sIdx = 0; sIdx < crewCount; sIdx++) {
       const offId = `officer-spawn-${this.standaloneActorSeq++}`;
       const oRig = createHumanoid(
@@ -3131,7 +3305,7 @@ export class PoliceSimEngine {
         occupiedSeatIndex: null,
         boardingState: 'dismounted',
         targetUnitId: id,
-        targetSeatIndex: sIdx,
+        targetSeatIndex: null,
         assignedCrimeId: null,
         rig: oRig,
         pos: spawnPos.clone(),
@@ -3171,7 +3345,7 @@ export class PoliceSimEngine {
       };
       this.officers.push(officer);
       unit.officerRefs.push(offId);
-      assignOfficerToUnitSeat(officer, unit, sIdx < seats.length ? sIdx : undefined);
+      assignOfficerToUnitSeat(officer, unit);
     }
 
     this.units.push(unit);
@@ -3187,6 +3361,14 @@ export class PoliceSimEngine {
       const idx = this.units.findIndex((u) => u.id === id);
       if (idx < 0) return false;
       const [u] = this.units.splice(idx, 1);
+      for (const s of u.seats) {
+        if (s.occupantSuspectId) {
+          const pris = this.assailants.find((a) => a.id === s.occupantSuspectId);
+          if (pris) {
+            ejectPrisonerFromSeat(pris, u, this.staticBvh, this.assets?.map ?? this.config!.world, this.hierarchy);
+          }
+        }
+      }
       for (const oid of u.officerRefs) {
         const oIdx = this.officers.findIndex((o) => o.id === oid);
         if (oIdx >= 0) {
@@ -3226,6 +3408,14 @@ export class PoliceSimEngine {
       const idx = this.assailants.findIndex((a) => a.id === id);
       if (idx < 0) return false;
       const [as] = this.assailants.splice(idx, 1);
+      if (as.occupiedUnitId) {
+        const owner = this.units.find((u) => u.id === as.occupiedUnitId);
+        if (owner) {
+          for (const seat of owner.seats) {
+            if (seat.occupantSuspectId === as.id) seat.occupantSuspectId = null;
+          }
+        }
+      }
       if (as.crimeId) {
         const cr = this.crimes.find((c) => c.id === as.crimeId);
         if (cr) {
@@ -3281,6 +3471,18 @@ export class PoliceSimEngine {
       const idx = this.nailMats.findIndex((n) => n.id === id);
       if (idx < 0) return false;
       const [nm] = this.nailMats.splice(idx, 1);
+      const owner = this.units.find((u) => u.id === nm.unitId);
+      if (owner) {
+        owner.pursuitRole = 'direct';
+        if (owner.status === UnitStatus.DeployingSpikes) {
+          owner.status = !owner.mounted
+            ? UnitStatus.Mounting
+            : owner.targetCrimeId
+            ? UnitStatus.Pursuing
+            : UnitStatus.Returning;
+          owner.repathTimer = 0;
+        }
+      }
       this.hierarchy.removeEntity(nm.group);
       this.emitSnapshot();
       return true;
@@ -3339,8 +3541,16 @@ export class PoliceSimEngine {
           }
         });
       } else if (action === 'toggle_lights') {
+        if (!u.lightsActive && !canUnitOperateLights(u, officersById)) {
+          return false;
+        }
+        u.lightbarUserOverride = true;
         u.lightsActive = !u.lightsActive;
+        u.lightbarStage = u.lightsActive ? 'code3' : 'off';
       } else if (action === 'toggle_siren') {
+        if (!u.sirensActive && !canUnitOperateSiren(u, officersById)) {
+          return false;
+        }
         u.sirensActive = !u.sirensActive;
       } else if (action === 'toggle_mount' && this.config) {
         if (u.mounted) {
@@ -3361,11 +3571,11 @@ export class PoliceSimEngine {
           u.manualHoldMounted = true;
           u.mountCooldown = 0;
           u.dismountCooldown = 0;
-          resolveUnitOfficers(u, officersById).forEach((o, sIdx) => {
+          resolveUnitOfficers(u, officersById).forEach((o) => {
             if (o.hp <= 0) return;
             o.ragdoll.active = false;
             o.walkBoardTimer = 0;
-            assignOfficerToUnitSeat(o, u, sIdx < u.seats.length ? sIdx : undefined);
+            assignOfficerToUnitSeat(o, u);
           });
           u.status = u.targetCrimeId ? UnitStatus.Responding : UnitStatus.Returning;
         }

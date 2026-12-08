@@ -1,14 +1,17 @@
 import * as THREE from 'three';
-import { SeatPartSpec } from '../assets/assetTypes';
+import { SeatCapabilities, SeatPartSpec } from '../assets/assetTypes';
 import { BuiltHingeRef } from '../assets/jsonModelBuilder';
 import { createHumanoidAnimState, HumanoidAnimState } from './humanoidAnim';
 import {
   CaseAssignmentRole,
   CrimeType,
+  CustodyState,
   IncidentStatus,
+  LightbarStage,
   PoliceLiveryId,
   PoliceUnitGoalId,
   PoliceVehicleKind,
+  SuspectArsenalKind,
   UnitStatus,
   UrgencyLevel,
   WeaponKind,
@@ -139,10 +142,13 @@ export interface VehicleSeatState {
   localOffset: THREE.Vector3;
   enterOffset: THREE.Vector3;
   exitOffset: THREE.Vector3;
+  mountPoint: THREE.Vector3;
   hingePartId?: string;
   hingeRef?: BuiltHingeRef;
   seatedPitch: number;
+  capabilities: Required<SeatCapabilities>;
   occupantOfficerId: string | null;
+  occupantSuspectId: string | null;
   doorOpenTimer: number;
 }
 
@@ -155,6 +161,9 @@ export interface OfficerActor {
   targetUnitId: string | null;
   targetSeatIndex: number | null;
   assignedCrimeId: string | null;
+  cuffingSuspectId?: string | null;
+  cuffProgress?: number;
+  escortingSuspectId?: string | null;
   rig: HumanoidRig;
   anim: HumanoidAnimState;
   footNav: FootNavState;
@@ -210,6 +219,16 @@ export interface AssailantActor {
   armor: number;
   maxArmor: number;
   weaponKind: WeaponKind;
+  arsenal: SuspectArsenalKind;
+  wantedLevel: number;
+  wantedReason: string;
+  custodyState: CustodyState;
+  cuffedByOfficerId: string | null;
+  escortingOfficerId: string | null;
+  occupiedUnitId: string | null;
+  occupiedSeatIndex: number | null;
+  surrenderTimer: number;
+  meleeCooldown: number;
   alive: boolean;
   inVehicle: boolean;
   ammo: number;
@@ -263,6 +282,12 @@ export interface PoliceUnit {
   immobilizeTilt: number;
   lightsActive: boolean;
   sirensActive: boolean;
+  lightbarStage: LightbarStage;
+  lightbarUserOverride?: boolean;
+  takedownsOn: boolean;
+  alleyOn: boolean;
+  advisorOn: boolean;
+  retreatingToStation?: boolean;
   waypoints: THREE.Vector3[];
   waypointIndex: number;
   routeNodeIds?: number[];
@@ -297,6 +322,16 @@ export interface PoliceUnit {
   towRequested: boolean;
   beingTowed: boolean;
   debugAvoidActive?: boolean;
+  debugAvoidTargets?: Array<{ x: number; z: number; kind: 'wall' | 'vehicle' | 'ped' | 'prop' }>;
+  debugAvoidDest?: { x: number; z: number } | null;
+  debugLookaheadPos?: { x: number; z: number } | null;
+  debugLosActive?: boolean;
+  committedTargetPos?: THREE.Vector3 | null;
+  committedTargetSegA?: number;
+  committedTargetSegB?: number;
+  targetCommitTimer?: number;
+  plannedStops?: THREE.Vector3[];
+  lastDetourMode?: 'direct' | 'splice_ahead' | 'full_repath';
   patrolTimer?: number;
   patrolPauseTimer?: number;
   patrolTargetNodeId?: number | null;
@@ -304,6 +339,17 @@ export interface PoliceUnit {
   stalledGoalTimer?: number;
   bayApproachTimer?: number;
   bayBlockedTimer?: number;
+  investigateScenePos: THREE.Vector3 | null;
+  investigateTimer: number;
+  investigateWaypoints: THREE.Vector3[];
+  investigateIdx: number;
+  investigateStopDwell?: number;
+  investigateStallTimer?: number;
+  searchWaypoints: THREE.Vector3[];
+  searchIdx: number;
+  searchTimer: number;
+  searchCooldown?: number;
+  pursuitCanvassNodeId?: number | null;
 }
 
 export type NailMatPhase = 'en_route' | 'deploying' | 'armed' | 'recovering';
@@ -326,6 +372,8 @@ export interface NailMatActor {
   deployProgress: number;
   armedTimer: number;
   recheckTimer: number;
+  enRouteElapsed?: number;
+  targetNodeId?: number;
   triggeredBySuspect: boolean;
   group: THREE.Group;
   stripPivot: THREE.Group;
@@ -439,6 +487,8 @@ export interface CivilianVehicle {
   junctionWaitNodeId?: number;
   debugNextTarget?: THREE.Vector3;
   debugAvoidActive?: boolean;
+  debugAvoidTargets?: Array<{ x: number; z: number; kind: 'wall' | 'vehicle' | 'ped' | 'prop' }>;
+  debugAvoidDest?: { x: number; z: number } | null;
   turnApex: THREE.Vector3 | null;
   lateralYield: number;
   stunTimer: number;
@@ -545,3 +595,97 @@ export function resolveCrimePrimaryAssailant(
   }
   return undefined;
 }
+
+export function getDefaultSeatCapabilities(
+  role: SeatPartSpec['role'],
+  slotIndex: number,
+  explicit?: SeatCapabilities,
+): Required<SeatCapabilities> {
+  const isDriver = role === 'driver' || (slotIndex === 0 && role !== 'prisoner');
+  const isFront = isDriver || role === 'passenger' || slotIndex <= 1;
+  const isPrisonerRole = role === 'prisoner';
+  const isCrew = role === 'crew';
+  return {
+    canDrive: explicit?.canDrive ?? isDriver,
+    canOperateLights: explicit?.canOperateLights ?? isFront,
+    canOperateSiren: explicit?.canOperateSiren ?? isFront,
+    allowOfficer: explicit?.allowOfficer ?? !isPrisonerRole,
+    allowPrisoner:
+      explicit?.allowPrisoner ??
+      (isPrisonerRole || isCrew || role === 'rear_left' || role === 'rear_right'),
+  };
+}
+
+export function isSeatEmpty(seat: VehicleSeatState): boolean {
+  return seat.occupantOfficerId === null && seat.occupantSuspectId === null;
+}
+
+export function hasActiveDriver(
+  unit: PoliceUnit,
+  officersById: Map<string, OfficerActor>,
+): boolean {
+  for (const seat of unit.seats) {
+    if (!seat.capabilities.canDrive || !seat.occupantOfficerId) continue;
+    const off = officersById.get(seat.occupantOfficerId);
+    if (off && off.hp > 0 && off.boardingState === 'seated') return true;
+  }
+  return false;
+}
+
+export function canUnitOperateLights(
+  unit: PoliceUnit,
+  officersById: Map<string, OfficerActor>,
+): boolean {
+  for (const seat of unit.seats) {
+    if (!seat.capabilities.canOperateLights || !seat.occupantOfficerId) continue;
+    const off = officersById.get(seat.occupantOfficerId);
+    if (off && off.hp > 0 && off.boardingState === 'seated') return true;
+  }
+  return false;
+}
+
+export function canUnitOperateSiren(
+  unit: PoliceUnit,
+  officersById: Map<string, OfficerActor>,
+): boolean {
+  for (const seat of unit.seats) {
+    if (!seat.capabilities.canOperateSiren || !seat.occupantOfficerId) continue;
+    const off = officersById.get(seat.occupantOfficerId);
+    if (off && off.hp > 0 && off.boardingState === 'seated') return true;
+  }
+  return false;
+}
+
+export function findBestOfficerSeat(
+  unit: PoliceUnit,
+  preferredSlot?: number,
+): VehicleSeatState | undefined {
+  if (
+    preferredSlot !== undefined &&
+    unit.seats[preferredSlot] &&
+    unit.seats[preferredSlot].capabilities.allowOfficer &&
+    isSeatEmpty(unit.seats[preferredSlot])
+  ) {
+    return unit.seats[preferredSlot];
+  }
+  const driverSeat = unit.seats.find(
+    (s) => s.capabilities.canDrive && s.capabilities.allowOfficer && isSeatEmpty(s),
+  );
+  if (driverSeat) return driverSeat;
+  const frontControlSeat = unit.seats.find(
+    (s) => s.capabilities.allowOfficer && s.capabilities.canOperateLights && isSeatEmpty(s),
+  );
+  if (frontControlSeat) return frontControlSeat;
+  return unit.seats.find((s) => s.capabilities.allowOfficer && isSeatEmpty(s));
+}
+
+export function findBestPrisonerSeat(unit: PoliceUnit): VehicleSeatState | undefined {
+  const dedicated = unit.seats.find(
+    (s) => s.capabilities.allowPrisoner && s.role === 'prisoner' && isSeatEmpty(s),
+  );
+  if (dedicated) return dedicated;
+  return unit.seats.find(
+    (s) => s.capabilities.allowPrisoner && !s.capabilities.canDrive && isSeatEmpty(s),
+  );
+}
+

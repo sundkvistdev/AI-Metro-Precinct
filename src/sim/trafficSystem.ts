@@ -339,6 +339,9 @@ export function updateCivilianTraffic(
     }
 
     if (car.immobilized || car.stunTimer > 0) {
+      car.debugAvoidTargets = undefined;
+      car.debugAvoidDest = undefined;
+      car.debugAvoidActive = false;
       if (car.stunTimer > 0) car.stunTimer -= dt;
       const damp = Math.exp((car.immobilized ? -6.5 : -5.0) * dt);
       car.dyn.vx *= damp;
@@ -378,13 +381,25 @@ export function updateCivilianTraffic(
     const uz = exitSample.tz;
 
     let sirenNear = false;
+    let sirenBehindOrSameDir = false;
     for (const u of units) {
       if (u.sirensActive && u.pos.distanceToSquared(car.pos) < 26 * 26) {
         sirenNear = true;
+        const relX = car.pos.x - u.pos.x;
+        const relZ = car.pos.z - u.pos.z;
+        const copFwdDot = relX * Math.sin(u.yaw) + relZ * Math.cos(u.yaw);
+        if (copFwdDot > -2.0) {
+          sirenBehindOrSameDir = true;
+        }
         break;
       }
     }
-    car.lateralYield = THREE.MathUtils.damp(car.lateralYield, sirenNear ? 2.1 : 0, 5, dt);
+    car.lateralYield = THREE.MathUtils.damp(
+      car.lateralYield,
+      sirenNear ? (sirenBehindOrSameDir ? 2.65 : 2.1) : 0,
+      6.5,
+      dt,
+    );
 
     const fwdXNow = Math.sin(car.yaw);
     const fwdZNow = Math.cos(car.yaw);
@@ -487,9 +502,20 @@ export function updateCivilianTraffic(
     const passedTarget =
       (endTargetX - car.pos.x) * fwdX + (endTargetZ - car.pos.z) * fwdZ < -1.0 && endDist < 14;
 
+    let activeDx = dx;
+    let activeDz = dz;
+    let activeDist = dist;
+    let activeEndDist = endDist;
+    let activeNextNode = nextNode;
+    let activeGuidance = guidance;
+
     if (endDist < 4.2 || passedTarget) {
       if (car.turnApex) {
         car.turnApex = null;
+        activeDx = endTargetX - car.pos.x;
+        activeDz = endTargetZ - car.pos.z;
+        activeDist = Math.hypot(activeDx, activeDz);
+        activeEndDist = activeDist;
       } else {
         let pick: number | undefined;
         while (car.routeQueue.length > 0 && pick === undefined) {
@@ -543,165 +569,240 @@ export function updateCivilianTraffic(
         car.currentNodeId = car.nextNodeId;
         car.nextNodeId = pick;
         car.junctionWaitNodeId = undefined;
-      }
-    } else {
-      const baseDesiredYaw = Math.atan2(dx, dz);
-      const yawDiff = normalizeAngle(baseDesiredYaw - car.yaw);
-      const turnPenalty = nextNode.nodeType === 'join' ? 0.92 : Math.abs(yawDiff) > 0.75 ? 0.52 : 1.0;
-      const spikeAhead = isPointNearArmedNailMat(
-        car.pos.x,
-        car.pos.z,
-        fwdX,
-        fwdZ,
-        nailMats,
-      );
 
-      let junctionHold = false;
-      let junctionSlowFactor = 1.0;
-      if (!car.turnApex && nextNode.nodeType !== 'join' && endDist < 12.5) {
-        if (nextNode.priority === 'stop') {
-          if (car.junctionWaitNodeId !== nextNode.id) {
-            car.junctionWaitNodeId = nextNode.id;
-            car.junctionPauseTimer = 0.65;
-          }
-          if (car.junctionPauseTimer > 0) {
-            junctionHold = true;
-          } else {
-            for (const other of allVehicles) {
-              if (other.id === car.id) continue;
-              const dSq = (other.x - nextNode.x) ** 2 + (other.z - nextNode.z) ** 2;
-              if (dSq < 12 * 12 && other.speed > 1.2) {
+        activeNextNode = afterNode;
+        if (car.turnApex) {
+          activeDx = car.turnApex.x - car.pos.x;
+          activeDz = car.turnApex.z - car.pos.z;
+          activeDist = Math.hypot(activeDx, activeDz);
+          activeEndDist = activeDist;
+          activeGuidance = null;
+        } else {
+          const nextEndX = afterNode.x - nextEntry.tx * 7.5 + nrx;
+          const nextEndZ = afterNode.z - nextEntry.tz * 7.5 + nrz;
+          activeGuidance = roadGraph.computeLaneFollowGuidance(
+            car.pos.x,
+            car.pos.z,
+            nextNode,
+            afterNode,
+            car.laneIndex ?? (i % 2),
+            lookDist,
+            car.lateralYield,
+            false,
+          );
+          const aimX =
+            activeGuidance && (activeGuidance.progressT < 0.88 || afterNode.nodeType === 'join')
+              ? activeGuidance.aimX
+              : nextEndX;
+          const aimZ =
+            activeGuidance && (activeGuidance.progressT < 0.88 || afterNode.nodeType === 'join')
+              ? activeGuidance.aimZ
+              : nextEndZ;
+          activeDx = aimX - car.pos.x;
+          activeDz = aimZ - car.pos.z;
+          activeDist = Math.hypot(activeDx, activeDz);
+          activeEndDist = Math.hypot(nextEndX - car.pos.x, nextEndZ - car.pos.z);
+        }
+      }
+    }
+
+    const baseDesiredYaw = activeDist > 0.05 ? Math.atan2(activeDx, activeDz) : car.yaw;
+    const yawDiff = normalizeAngle(baseDesiredYaw - car.yaw);
+    const turnPenalty = activeNextNode.nodeType === 'join' ? 0.92 : Math.abs(yawDiff) > 0.75 ? 0.55 : 1.0;
+    const spikeAhead = isPointNearArmedNailMat(
+      car.pos.x,
+      car.pos.z,
+      fwdX,
+      fwdZ,
+      nailMats,
+    );
+
+    let junctionHold = false;
+    let junctionSlowFactor = 1.0;
+    const waitBypass = car.stuckTimer > 2.8 || car.impatience >= 0.68;
+    if (!waitBypass && !car.turnApex && activeNextNode.nodeType !== 'join' && activeEndDist < 12.5) {
+      if (activeNextNode.priority === 'stop') {
+        if (car.junctionWaitNodeId !== activeNextNode.id) {
+          car.junctionWaitNodeId = activeNextNode.id;
+          car.junctionPauseTimer = 0.55;
+        }
+        if (car.junctionPauseTimer > 0) {
+          junctionHold = true;
+        } else {
+          for (const other of allVehicles) {
+            if (other.id === car.id) continue;
+            const dSq = (other.x - activeNextNode.x) ** 2 + (other.z - activeNextNode.z) ** 2;
+            if (dSq < 11 * 11 && other.speed > 1.4) {
+              const towardNodeDot =
+                (activeNextNode.x - other.x) * Math.sin(other.yaw) +
+                (activeNextNode.z - other.z) * Math.cos(other.yaw);
+              if (towardNodeDot > -1.0) {
                 junctionHold = true;
                 break;
               }
             }
           }
-        } else if (nextNode.priority === 'yield') {
-          for (const other of allVehicles) {
-            if (other.id === car.id) continue;
-            const dSq = (other.x - nextNode.x) ** 2 + (other.z - nextNode.z) ** 2;
-            if (dSq < 12 * 12 && other.speed > 1.2) {
-              junctionSlowFactor = 0.25;
+        }
+      } else if (activeNextNode.priority === 'yield') {
+        for (const other of allVehicles) {
+          if (other.id === car.id) continue;
+          const dSq = (other.x - activeNextNode.x) ** 2 + (other.z - activeNextNode.z) ** 2;
+          if (dSq < 11 * 11 && other.speed > 1.4) {
+            const towardNodeDot =
+              (activeNextNode.x - other.x) * Math.sin(other.yaw) +
+              (activeNextNode.z - other.z) * Math.cos(other.yaw);
+            if (towardNodeDot > -1.0) {
+              junctionSlowFactor = 0.35;
               break;
             }
           }
         }
       }
-
-      const baseGoal =
-        spikeAhead || junctionHold
-          ? 0
-          : sirenNear
-          ? 1.5
-          : car.maxSpeed * turnPenalty * junctionSlowFactor;
-
-      const corridorForAvoid =
-        guidance && guidance.progressT > 0.08 && guidance.progressT < 0.88
-          ? guidance.corridor
-          : null;
-
-      const avoid = computeAvoidanceSteerAndSpeed({
-        selfId: car.id,
-        pos: car.pos,
-        yaw: car.yaw,
-        speed: Math.abs(car.speed),
-        selfHalfW: 0.92,
-        selfHalfL: 2.24,
-        baseDesiredYaw,
-        baseSpeed: baseGoal,
-        prevSteerBias: car.avoidanceSteer ?? 0,
-        canOvertake: car.impatience >= 0.5 && !spikeAhead && !junctionHold,
-        allVehicles,
-        pedestrians,
-        staticBvh,
-        dt,
-        recklessness: car.impatience * 0.42,
-        impatience: car.impatience,
-        postReverseTimer: car.postReverseTimer,
-        postReverseDir: car.postReverseDir,
-        laneCorridor: corridorForAvoid,
-      });
-      car.avoidanceSteer = avoid.nextSteerBias;
-      car.debugAvoidActive =
-        avoid.wallBlocked || avoid.vehicleBlocked || Math.abs(avoid.nextSteerBias) > 0.05;
-
-      const revState: ImpatienceReverseState = {
-        impatience: car.impatience,
-        stuckTimer: car.stuckTimer,
-        reverseTimer: car.reverseTimer,
-        reverseSteerDir: car.reverseSteerDir,
-        stallCount: car.stallCount,
-        reverseElapsed: car.reverseElapsed,
-        reverseAnchorX: car.reverseAnchorX,
-        reverseAnchorZ: car.reverseAnchorZ,
-        reverseProgressTimer: car.reverseProgressTimer,
-        postReverseTimer: car.postReverseTimer,
-        postReverseDir: car.postReverseDir,
-      };
-      const revStep = updateImpatienceAndReverse(revState, {
-        pos: car.pos,
-        baseGoalSpeed: spikeAhead || sirenNear || junctionHold ? 0 : baseGoal,
-        actualSpeed: car.speed,
-        avoid,
-        patienceRate: car.patienceRate,
-        reverseThresholdSec: 2.4 - car.patienceRate * 1.4,
-        reverseDurationSec: 1.35,
-        dt,
-      });
-      car.impatience = revState.impatience;
-      car.stuckTimer = revState.stuckTimer;
-      car.reverseTimer = revState.reverseTimer;
-      car.reverseSteerDir = revState.reverseSteerDir;
-      car.stallCount = revState.stallCount ?? 0;
-      car.reverseElapsed = revState.reverseElapsed;
-      car.reverseAnchorX = revState.reverseAnchorX;
-      car.reverseAnchorZ = revState.reverseAnchorZ;
-      car.reverseProgressTimer = revState.reverseProgressTimer;
-      car.postReverseTimer = revState.postReverseTimer;
-      car.postReverseDir = revState.postReverseDir;
-
-      if (revStep.justFinishedReverse && dist < 18) {
-        const alt = nextNode.neighbors.filter(
-          (n) => n !== car.currentNodeId && n !== car.nextNodeId,
-        );
-        if (alt.length > 0) {
-          car.turnApex = null;
-          car.routeQueue = [];
-          car.nextNodeId = alt[Math.floor(rng() * alt.length)];
-        }
-      }
-
-      const yawState = { yaw: car.yaw, speed: car.speed };
-      const signedSpeed = stepVehicleDynamics(
-        car.pos,
-        yawState,
-        car.dyn,
-        car.rig.bodyGroup,
-        {
-          targetSpeed: revStep.isReversing ? -3.6 : avoid.speedCap,
-          desiredYaw: avoid.desiredYaw,
-          maxAccel: 5.2,
-          maxBrake: 11.2,
-          maxSteerRate: 2.2,
-          lateralGrip: grip,
-          mass: car.mass ?? 1.15,
-          wheelbase: 2.76,
-          reverseTurnDir: revStep.isReversing ? car.reverseSteerDir : 0,
-        },
-        dt,
-      );
-      car.yaw = yawState.yaw;
-      car.speed = signedSpeed;
-
-      applyVehicleWheelVisuals(
-        car.rig.wheels,
-        car.rig.frontWheels,
-        car.speed,
-        car.dyn.steerAngle,
-        0.33,
-        dt,
-      );
     }
+
+    const sirenSpeedTarget = sirenBehindOrSameDir
+      ? Math.max(6.8, car.maxSpeed * 0.72)
+      : Math.min(2.6, car.maxSpeed * 0.28);
+    const baseGoal =
+      spikeAhead || junctionHold
+        ? 0
+        : sirenNear
+        ? sirenSpeedTarget
+        : car.maxSpeed * turnPenalty * junctionSlowFactor;
+
+    const corridorForAvoid =
+      activeGuidance && activeGuidance.progressT > 0.08 && activeGuidance.progressT < 0.88
+        ? activeGuidance.corridor
+        : null;
+
+    const avoid = computeAvoidanceSteerAndSpeed({
+      selfId: car.id,
+      pos: car.pos,
+      yaw: car.yaw,
+      speed: Math.abs(car.speed),
+      selfHalfW: 0.92,
+      selfHalfL: 2.24,
+      baseDesiredYaw,
+      baseSpeed: baseGoal,
+      prevSteerBias: car.avoidanceSteer ?? 0,
+      canOvertake: car.impatience >= 0.5 && !spikeAhead && !junctionHold,
+      allVehicles,
+      pedestrians,
+      staticBvh,
+      dt,
+      recklessness: car.impatience * 0.45,
+      impatience: car.impatience,
+      postReverseTimer: car.postReverseTimer,
+      postReverseDir: car.postReverseDir,
+      laneCorridor: corridorForAvoid,
+    });
+    car.avoidanceSteer = avoid.nextSteerBias;
+    car.debugAvoidActive =
+      avoid.wallBlocked || avoid.vehicleBlocked || Math.abs(avoid.nextSteerBias) > 0.05;
+    car.debugAvoidTargets = avoid.avoidTargets;
+    car.debugAvoidDest = avoid.avoidDest;
+
+    const revState: ImpatienceReverseState = {
+      impatience: car.impatience,
+      stuckTimer: car.stuckTimer,
+      reverseTimer: car.reverseTimer,
+      reverseSteerDir: car.reverseSteerDir,
+      stallCount: car.stallCount,
+      reverseElapsed: car.reverseElapsed,
+      reverseAnchorX: car.reverseAnchorX,
+      reverseAnchorZ: car.reverseAnchorZ,
+      reverseProgressTimer: car.reverseProgressTimer,
+      postReverseTimer: car.postReverseTimer,
+      postReverseDir: car.postReverseDir,
+    };
+    const revStep = updateImpatienceAndReverse(revState, {
+      pos: car.pos,
+      baseGoalSpeed: spikeAhead || junctionHold ? 0 : baseGoal,
+      actualSpeed: car.speed,
+      avoid,
+      patienceRate: car.patienceRate,
+      reverseThresholdSec: 2.2 - car.patienceRate * 1.2,
+      reverseDurationSec: 1.25,
+      dt,
+    });
+    car.impatience = revState.impatience;
+    car.stuckTimer = revState.stuckTimer;
+    car.reverseTimer = revState.reverseTimer;
+    car.reverseSteerDir = revState.reverseSteerDir;
+    car.stallCount = revState.stallCount ?? 0;
+    car.reverseElapsed = revState.reverseElapsed;
+    car.reverseAnchorX = revState.reverseAnchorX;
+    car.reverseAnchorZ = revState.reverseAnchorZ;
+    car.reverseProgressTimer = revState.reverseProgressTimer;
+    car.postReverseTimer = revState.postReverseTimer;
+    car.postReverseDir = revState.postReverseDir;
+
+    if (revStep.justFinishedReverse && activeDist < 18) {
+      const alt = activeNextNode.neighbors.filter(
+        (n) => n !== car.currentNodeId && n !== car.nextNodeId,
+      );
+      if (alt.length > 0) {
+        car.turnApex = null;
+        car.routeQueue = [];
+        car.nextNodeId = alt[Math.floor(rng() * alt.length)];
+      }
+    }
+
+    if (car.stallCount >= 4 && car.impatience >= 0.9 && car.reverseTimer <= 0) {
+      const midSample = roadGraph.sampleDirectedEdge(currNode, activeNextNode, 0.35);
+      const cand = new THREE.Vector3(
+        midSample.x - midSample.tz * edgeInfo.laneOffset,
+        car.pos.y,
+        midSample.z + midSample.tx * edgeInfo.laneOffset,
+      );
+      staticBvh.resolveCircle(cand, 2.45);
+      const blockedVeh = allVehicles.some(
+        (v) => v.id !== car.id && (v.x - cand.x) ** 2 + (v.z - cand.z) ** 2 < 4.4 * 4.4,
+      );
+      if (!blockedVeh) {
+        car.pos.copy(cand);
+        car.yaw = Math.atan2(midSample.tx, midSample.tz);
+        car.speed = 0;
+        car.dyn.vx = 0;
+        car.dyn.vz = 0;
+        car.dyn.omega = 0;
+        car.turnApex = null;
+        car.stallCount = 0;
+        car.stuckTimer = 0;
+        car.impatience = 0.25;
+      }
+    }
+
+    const yawState = { yaw: car.yaw, speed: car.speed };
+    const signedSpeed = stepVehicleDynamics(
+      car.pos,
+      yawState,
+      car.dyn,
+      car.rig.bodyGroup,
+      {
+        targetSpeed: revStep.isReversing ? -3.6 : avoid.speedCap,
+        desiredYaw: avoid.desiredYaw,
+        maxAccel: 5.2,
+        maxBrake: 11.2,
+        maxSteerRate: 2.2,
+        lateralGrip: grip,
+        mass: car.mass ?? 1.15,
+        wheelbase: 2.76,
+        reverseTurnDir: revStep.isReversing ? car.reverseSteerDir : 0,
+      },
+      dt,
+    );
+    car.yaw = yawState.yaw;
+    car.speed = signedSpeed;
+
+    applyVehicleWheelVisuals(
+      car.rig.wheels,
+      car.rig.frontWheels,
+      car.speed,
+      car.dyn.steerAngle,
+      0.33,
+      dt,
+    );
 
     car.pos.y = THREE.MathUtils.damp(
       car.pos.y,

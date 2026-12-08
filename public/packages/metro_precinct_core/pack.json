@@ -28,6 +28,9 @@
 		"civilian_taxi": "vehicles/civilian_taxi.json",
 		"civilian_van": "vehicles/civilian_van.json"
 	},
+	"animations": {
+		"humanoid_core": "animations/humanoid_core.json"
+	},
 	"textures": {
 		"asphalt_road_v": "textures/asphalt_road_v.png",
 		"asphalt_road_h": "textures/asphalt_road_h.png",

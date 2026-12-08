@@ -1,5 +1,5 @@
 {
-  "format": "jdata-lightbar-v3",
+  "format": "jdata-lightbar-v4",
   "id": "rotator_classic",
   "name": "Classic Rotators",
   "hardwareStyle": "standard_shell",
@@ -9,6 +9,10 @@
   "hasCookies": true,
   "hasGrilleStrobes": false,
   "hasRearDeck": true,
+  "hasCruiseLights": true,
+  "hasTakedowns": true,
+  "hasAlleyLights": true,
+  "defaultStage": "code3",
   "leftColor": "#ff2828",
   "rightColor": "#2674ff",
   "centerColor": "#fff7ed",

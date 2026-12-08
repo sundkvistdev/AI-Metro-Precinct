@@ -14,6 +14,12 @@ export interface AvoidanceVehicleProxy {
   halfL: number;
 }
 
+export interface AvoidTargetTelemetry {
+  x: number;
+  z: number;
+  kind: 'wall' | 'vehicle' | 'ped' | 'prop';
+}
+
 export interface AvoidanceResult {
   desiredYaw: number;
   speedCap: number;
@@ -21,16 +27,19 @@ export interface AvoidanceResult {
   wallBlocked: boolean;
   vehicleBlocked: boolean;
   rearClear: boolean;
+  rearCrawlClear: boolean;
   rearImmediateBlocked: boolean;
   frontEscapeClear: boolean;
   preferredTurnDir: 1 | -1;
   preferredReverseDir: 1 | -1;
   frontWallDist?: number;
   goalClearDist?: number;
+  avoidTargets: AvoidTargetTelemetry[];
+  avoidDest: { x: number; z: number } | null;
 }
 
 const STEER_CANDIDATE_OFFSETS = [0, 0.14, -0.14, 0.3, -0.3, 0.48, -0.48, 0.68, -0.68];
-const WALL_ESCAPE_YAW_OFFSETS = [0.55, -0.55, 0.92, -0.92, 1.32, -1.32];
+const WALL_ESCAPE_YAW_OFFSETS = [0.55, -0.55, 0.92, -0.92, 1.32, -1.32, 1.62, -1.62];
 const PREDICT_TIMES = [0.35, 0.72, 1.08];
 
 /**
@@ -111,8 +120,8 @@ export function computeUpcomingCornerSpeedCap(
   let totalDist = d0;
   let allowedSpeed = maxCruise;
 
-  const cornerLatAccel = THREE.MathUtils.lerp(6.4, 10.2, recklessness);
-  const comfortBrake = THREE.MathUtils.lerp(6.4, 9.2, recklessness);
+  const cornerLatAccel = THREE.MathUtils.lerp(5.4, 7.8, recklessness);
+  const comfortBrake = THREE.MathUtils.lerp(6.0, 8.2, recklessness);
 
   // Also check heading change into the first segment if already close to the corner
   if (d0 > 0.4) {
@@ -232,8 +241,8 @@ export function computeAvoidanceSteerAndSpeed(params: {
   // 1. Volumetric bumper-width forward corridor + side feelers (extra 0.34m safety clearance around lampposts/signs)
   const rayLen = 7.6 + selfHalfL + Math.min(13.0, speed * 0.6);
   const castFromOffset = (latFrac: number, angleOffset: number, len: number) => {
-    const ox = pos.x + rightX * (latFrac * selfHalfW * 0.9) + fwdX * (selfHalfL * 0.52);
-    const oz = pos.z + rightZ * (latFrac * selfHalfW * 0.9) + fwdZ * (selfHalfL * 0.52);
+    const ox = pos.x + rightX * (latFrac * selfHalfW * 0.84) + fwdX * (selfHalfL * 0.52);
+    const oz = pos.z + rightZ * (latFrac * selfHalfW * 0.84) + fwdZ * (selfHalfL * 0.52);
     const a = yaw + angleOffset;
     const tx = ox + Math.sin(a) * len;
     const tz = oz + Math.cos(a) * len;
@@ -248,7 +257,7 @@ export function computeAvoidanceSteerAndSpeed(params: {
     fwdX,
     fwdZ,
     rayLen,
-    selfHalfW + 0.28,
+    selfHalfW + 0.18,
     0.34,
   );
   const lbRay = castFromOffset(1, 0.12, rayLen * 0.8);
@@ -353,59 +362,83 @@ export function computeAvoidanceSteerAndSpeed(params: {
   );
 
   const rearImmediateBlocked =
-    rearStraightBumper < 0.56 && Math.max(rearPosYawBumper, rearNegYawBumper) < 0.78;
+    rearStraightBumper < 0.42 && Math.max(rearPosYawBumper, rearNegYawBumper) < 0.58;
   const rearClear =
-    rearStraightBumper >= 1.25 ||
-    (rearStraightBumper >= 0.72 && Math.max(rearPosYawBumper, rearNegYawBumper) >= 1.75);
+    rearStraightBumper >= 1.15 ||
+    (rearStraightBumper >= 0.65 && Math.max(rearPosYawBumper, rearNegYawBumper) >= 1.55);
+  const rearCrawlClear =
+    rearStraightBumper >= 0.42 || Math.max(rearPosYawBumper, rearNegYawBumper) >= 0.68;
 
   // 4. Evaluate front-wall distance & speed capping
   const goalErr = normalizeAngle(baseDesiredYaw - yaw);
+  const goalScanLen = Math.min(11.5, rayLen);
   const goalSweep = staticBvh.sweepCorridor(
     pos.x,
     pos.z,
     Math.sin(baseDesiredYaw),
     Math.cos(baseDesiredYaw),
-    Math.min(8.5, rayLen),
+    goalScanLen,
     selfHalfW + 0.22,
   );
-  const goalClearDist = goalSweep.clear ? Math.min(8.5, rayLen) : goalSweep.t * Math.min(8.5, rayLen);
+  const goalClearDist = goalSweep.clear ? goalScanLen : goalSweep.t * goalScanLen;
 
-  // Check wide forward escape sweeps at +/- 0.68 rad around current yaw
+  // Check wide forward escape sweeps at +/- 0.68 and +/- 1.15 rad from vehicle center
   const posEscapeSweep = staticBvh.sweepCorridor(
-    frontStartX,
-    frontStartZ,
+    pos.x,
+    pos.z,
     Math.sin(yaw + 0.68),
     Math.cos(yaw + 0.68),
-    7.2,
-    selfHalfW + 0.2,
+    8.0,
+    selfHalfW + 0.16,
   );
   const negEscapeSweep = staticBvh.sweepCorridor(
-    frontStartX,
-    frontStartZ,
+    pos.x,
+    pos.z,
     Math.sin(yaw - 0.68),
     Math.cos(yaw - 0.68),
-    7.2,
-    selfHalfW + 0.2,
+    8.0,
+    selfHalfW + 0.16,
   );
-  const posEscapeClear = posEscapeSweep.clear ? 7.2 : posEscapeSweep.t * 7.2;
-  const negEscapeClear = negEscapeSweep.clear ? 7.2 : negEscapeSweep.t * 7.2;
+  const posWideSweep = staticBvh.sweepCorridor(
+    pos.x,
+    pos.z,
+    Math.sin(yaw + 1.18),
+    Math.cos(yaw + 1.18),
+    9.5,
+    selfHalfW + 0.16,
+  );
+  const negWideSweep = staticBvh.sweepCorridor(
+    pos.x,
+    pos.z,
+    Math.sin(yaw - 1.18),
+    Math.cos(yaw - 1.18),
+    9.5,
+    selfHalfW + 0.16,
+  );
+  const posEscapeClear = posEscapeSweep.clear ? 8.0 : posEscapeSweep.t * 8.0;
+  const negEscapeClear = negEscapeSweep.clear ? 8.0 : negEscapeSweep.t * 8.0;
+  const posWideClear = posWideSweep.clear ? 9.5 : posWideSweep.t * 9.5;
+  const negWideClear = negWideSweep.clear ? 9.5 : negWideSweep.t * 9.5;
 
   const frontEscapeClear =
-    (goalClearDist >= 6.2 && Math.abs(goalErr) < 1.05) ||
-    Math.max(frontWallDist, posEscapeClear, negEscapeClear) >= 6.4;
+    (goalClearDist >= 6.8 && Math.abs(goalErr) < 1.05 && frontWallDist >= 4.2) ||
+    Math.max(frontWallDist, posEscapeClear, negEscapeClear) >= 6.8;
 
   // Pick optimal forward escape direction & optimal reverse 3-point turn direction
   const leftWideDist = lWideRay.clear ? 1 : lWideRay.t;
   const rightWideDist = rWideRay.clear ? 1 : rWideRay.t;
 
-  let forwardPosScore = posEscapeClear * 1.1 + leftWideDist * 1.5;
-  let forwardNegScore = negEscapeClear * 1.1 + rightWideDist * 1.5;
-  if (Math.abs(prevSteerBias) > 0.1) {
+  let forwardPosScore = posEscapeClear * 0.95 + posWideClear * 0.75 + leftWideDist * 1.4;
+  let forwardNegScore = negEscapeClear * 0.95 + negWideClear * 0.75 + rightWideDist * 1.4;
+  if (postReverseTimer > 0 && postReverseDir) {
+    if (postReverseDir > 0) forwardPosScore += 3.2;
+    else forwardNegScore += 3.2;
+  } else if (Math.abs(prevSteerBias) > 0.1) {
     // Strong hysteresis keeps escape direction committed instead of oscillating +/- across frames
     if (prevSteerBias > 0) forwardPosScore += 2.4;
     else forwardNegScore += 2.4;
   }
-  if (Math.abs(goalErr) > 0.2) {
+  if (goalClearDist >= 6.8 && Math.abs(goalErr) > 0.2) {
     if (goalErr > 0) forwardPosScore += 1.6;
     else forwardNegScore += 1.6;
   }
@@ -418,11 +451,16 @@ export function computeAvoidanceSteerAndSpeed(params: {
   // Score reverseTurnDir (+1 rotates nose toward +yaw and backs tail along -sin(yaw+0.36); -1 does opposite)
   let revPosScore = rearPosYawBumper >= 1.35 ? 6.0 + Math.min(2.5, rearPosYawBumper) : -8.0;
   let revNegScore = rearNegYawBumper >= 1.35 ? 6.0 + Math.min(2.5, rearNegYawBumper) : -8.0;
-  revPosScore += posEscapeClear * 0.85;
-  revNegScore += negEscapeClear * 0.85;
-  if (Math.abs(goalErr) > 0.25) {
-    if (goalErr > 0) revPosScore += 3.6;
-    else revNegScore += 3.6;
+  revPosScore += posEscapeClear * 0.8 + posWideClear * 0.85;
+  revNegScore += negEscapeClear * 0.8 + negWideClear * 0.85;
+  if (postReverseDir) {
+    if (postReverseDir > 0) revPosScore += 2.2;
+    else revNegScore += 2.2;
+  }
+  // Only bias toward goalErr when goal direction itself is clear (avoid pulling nose back into a wall!)
+  if (goalClearDist >= 6.8 && Math.abs(goalErr) > 0.25) {
+    if (goalErr > 0) revPosScore += 3.2;
+    else revNegScore += 3.2;
   }
   const preferredReverseDir: 1 | -1 = revPosScore >= revNegScore ? 1 : -1;
 
@@ -442,9 +480,16 @@ export function computeAvoidanceSteerAndSpeed(params: {
     }
   }
 
-  // If boxed in both front & rear, give low crawl authority if a side-front escape exists so car doesn't freeze forever
-  if (wallBlocked && !rearClear && Math.max(posEscapeClear, negEscapeClear) > 2.5) {
-    speedCap = Math.max(speedCap, 2.3);
+  // Only allow low forward crawl when front has safe maneuvering clearance & an open diagonal escape
+  const bestSideEscape = Math.max(posEscapeClear, negEscapeClear);
+  if (
+    wallBlocked &&
+    !rearClear &&
+    frontWallDist >= 1.75 &&
+    bestSideEscape > 3.6 &&
+    Math.max(lbDist, rbDist) >= 1.35
+  ) {
+    speedCap = Math.max(speedCap, 1.9);
   }
 
   // 5. Multi-candidate steering arc evaluation (lane-aligned OBB TTC + curb bounds + pole margin + hysteresis)
@@ -454,18 +499,20 @@ export function computeAvoidanceSteerAndSpeed(params: {
 
   let bestOffset = 0;
   let bestScore = -Infinity;
-  const obstacleNearby = minFrontT < 0.8 || frontWallDist < 9.5;
+  const obstacleNearby = minFrontT < 0.72 || frontWallDist < 8.5;
   const maxCandOffset =
     obstacleNearby
-      ? 0.68
+      ? speed > 14
+        ? 0.48
+        : 0.68
       : speed > 16
-      ? 0.3
+      ? 0.16
       : speed > 10
-      ? 0.48
-      : 0.68;
+      ? 0.28
+      : 0.48;
 
   for (const candOffset of STEER_CANDIDATE_OFFSETS) {
-    if (Math.abs(candOffset) > 0.3 && !canOvertake && !obstacleNearby) {
+    if (Math.abs(candOffset) > 0.22 && !canOvertake && !obstacleNearby) {
       continue;
     }
     if (Math.abs(candOffset) > maxCandOffset) {
@@ -484,12 +531,12 @@ export function computeAvoidanceSteerAndSpeed(params: {
       cFwdX,
       cFwdZ,
       probeArcLen,
-      selfHalfW + 0.28,
+      selfHalfW + 0.18,
       0.34,
     );
     const minWallT = sweep.clear ? 1 : sweep.t;
 
-    // Oriented lane-aligned TTC check: only penalizes genuine trajectory overlap, NEVER rewards swerving away from neighboring lanes
+    // Oriented lane-aligned TTC check: only penalizes genuine forward overlap in candidate corridor
     let minVehMargin = 4.0;
     for (const v of relevantVehicles) {
       const vFwdX = Math.sin(v.yaw);
@@ -507,9 +554,10 @@ export function computeAvoidanceSteerAndSpeed(params: {
         const rdx = otX - myX;
         const rdz = otZ - myZ;
         const relF = rdx * cFwdX + rdz * cFwdZ;
+        if (relF < -(selfHalfL + vExtF)) continue;
         const relR = rdx * cRightX + rdz * cRightZ;
-        const longGap = Math.abs(relF) - (selfHalfL + vExtF + 0.55);
-        const latGap = Math.abs(relR) - (selfHalfW + vExtR + 0.35);
+        const longGap = Math.abs(relF) - (selfHalfL + vExtF + 0.45);
+        const latGap = Math.abs(relR) - (selfHalfW + vExtR + 0.25);
         const margin = Math.max(longGap, latGap);
         if (margin < minVehMargin) {
           minVehMargin = margin;
@@ -529,27 +577,27 @@ export function computeAvoidanceSteerAndSpeed(params: {
         ? -(laneCorridor.maxRoadLat - selfHalfW * 0.92)
         : laneCorridor.minRoadLat + selfHalfW * 0.72;
       if (predLat > rightLimit) {
-        curbPenalty += (predLat - rightLimit) * 12.5;
+        curbPenalty += (predLat - rightLimit) * 14.0;
       } else if (predLat < leftLimit) {
-        curbPenalty += (leftLimit - predLat) * (laneCorridor.canCrossCenterline ? 12.5 : 4.2);
+        curbPenalty += (leftLimit - predLat) * (laneCorridor.canCrossCenterline ? 9.5 : 5.2);
       }
     }
 
-    const goalPenalty = Math.abs(candOffset) * (obstacleNearby ? 1.35 : 2.3);
+    const goalPenalty = Math.abs(candOffset) * (obstacleNearby ? 1.85 : 3.6 + speed * 0.12);
     const sameSideBlocked = minWallT < 0.32;
     const signFlipPenalty =
       !sameSideBlocked &&
-      Math.abs(prevSteerBias) > 0.08 &&
+      Math.abs(prevSteerBias) > 0.06 &&
       candOffset !== 0 &&
       candOffset * prevSteerBias < 0
-        ? 3.4
+        ? 5.2
         : 0;
     const stickReward =
-      Math.abs(candOffset - prevSteerBias) < 0.16 && minWallT > 0.55 ? 0.85 : 0;
+      Math.abs(candOffset - prevSteerBias) < 0.15 && minWallT > 0.55 ? 1.15 : 0;
     const yawContinuity =
-      Math.abs(candOffset - prevSteerBias) * (obstacleNearby ? 0.9 : 1.55) + signFlipPenalty;
+      Math.abs(candOffset - prevSteerBias) * (obstacleNearby ? 1.2 : 2.2) + signFlipPenalty;
     const wallScore = minWallT < 1 ? -(1 - minWallT) * 20.0 : 1.8;
-    const vehScore = minVehMargin < 0 ? minVehMargin * 11.5 : 0;
+    const vehScore = minVehMargin < 0 ? minVehMargin * 9.0 : 0;
     const score = vehScore + wallScore + stickReward - goalPenalty - yawContinuity - curbPenalty;
 
     if (score > bestScore) {
@@ -622,24 +670,24 @@ export function computeAvoidanceSteerAndSpeed(params: {
   if (closestPedDist < Infinity) {
     // lat > 0 means ped is on our LEFT (+right vector), so steer RIGHT (-yaw) away from ped
     const steerAwayDir = closestPedLat >= 0 ? -1 : 1;
-    if (Math.abs(closestPedLat) < selfHalfW + 0.78) {
-      if (closestPedDist < 4.8) {
+    if (Math.abs(closestPedLat) < selfHalfW + 0.68) {
+      if (closestPedDist < 5.2) {
         const pedCap =
           recklessness > 0.5
-            ? THREE.MathUtils.lerp(4.2, 6.8, (recklessness - 0.5) * 2)
+            ? THREE.MathUtils.lerp(4.0, 6.2, (recklessness - 0.5) * 2)
             : canOvertake
-            ? 3.2
+            ? 3.0
             : 0;
         speedCap = Math.min(speedCap, pedCap);
         if (pedCap <= 0.1) vehicleBlocked = true;
       } else {
-        speedCap = Math.min(speedCap, Math.max(5.5, closestPedDist * 1.15));
+        speedCap = Math.min(speedCap, Math.max(5.2, closestPedDist * 1.1));
       }
-      if (Math.abs(bestOffset) < 0.25) {
-        bestOffset = steerAwayDir * THREE.MathUtils.lerp(0.32, 0.22, closestPedDist / 13);
+      if (Math.abs(bestOffset) < 0.18) {
+        bestOffset = steerAwayDir * THREE.MathUtils.lerp(0.24, 0.14, closestPedDist / 13);
       }
-    } else if (Math.abs(bestOffset) < 0.14) {
-      bestOffset = steerAwayDir * 0.18;
+    } else if (Math.abs(bestOffset) < 0.1) {
+      bestOffset = steerAwayDir * 0.12;
     }
   }
 
@@ -659,57 +707,158 @@ export function computeAvoidanceSteerAndSpeed(params: {
 
   let effectiveDesiredYaw = baseDesiredYaw;
 
-  // Smoothly blend toward open wall-escape heading when BOTH front and goal headings are blocked
-  if (frontWallDist < 5.0 && goalClearDist < 5.5) {
-    let bestEscapeYaw = normalizeAngle(yaw + preferredTurnDir * 0.92);
+  // Smoothly blend toward open wall-escape heading when goal & front paths approach a wall
+  if (
+    (frontWallDist < 6.4 && goalClearDist < 8.0) ||
+    (goalClearDist < 6.6 && effectiveWallDist < 7.2)
+  ) {
+    let bestEscapeYaw = normalizeAngle(yaw + preferredTurnDir * 1.15);
     let bestEscapeScore = -Infinity;
+    const activeDir = postReverseTimer > 0 && postReverseDir ? postReverseDir : preferredTurnDir;
     for (const off of WALL_ESCAPE_YAW_OFFSETS) {
       const testYaw = normalizeAngle(yaw + off);
       const sw = staticBvh.sweepCorridor(
-        frontStartX,
-        frontStartZ,
+        pos.x,
+        pos.z,
         Math.sin(testYaw),
         Math.cos(testYaw),
-        8.5,
-        selfHalfW + 0.22,
+        9.5,
+        selfHalfW + 0.18,
         0.34,
       );
-      const clearDist = sw.clear ? 8.5 : sw.t * 8.5;
+      const clearDist = sw.clear ? 9.5 : sw.t * 9.5;
       const errDiff = Math.abs(normalizeAngle(testYaw - baseDesiredYaw));
-      const biasMatch = (postReverseTimer > 0 && postReverseDir ? off * postReverseDir > 0 : off * preferredTurnDir > 0) ? 1.6 : 0;
-      const sc = clearDist * 1.6 - errDiff * 0.85 + biasMatch;
+      const errWeight = goalClearDist < 6.2 ? 0.28 : 0.72;
+      const biasMatch = off * activeDir > 0 ? 2.4 : 0;
+      const sc = clearDist * 1.75 - errDiff * errWeight + biasMatch;
       if (sc > bestEscapeScore) {
         bestEscapeScore = sc;
         bestEscapeYaw = testYaw;
       }
     }
+    const frontFactor = THREE.MathUtils.clamp((6.6 - frontWallDist) / 2.6, 0, 1);
+    const goalFactor = THREE.MathUtils.clamp((8.0 - goalClearDist) / 2.6, 0, 1);
     const wBlend = Math.max(
-      THREE.MathUtils.clamp((5.0 - frontWallDist) / 2.2, 0, 1) *
-        THREE.MathUtils.clamp((5.5 - goalClearDist) / 2.2, 0, 1),
-      postReverseTimer > 0 ? 0.72 : 0,
+      frontFactor * goalFactor,
+      postReverseTimer > 0 ? 0.85 : 0,
     );
     effectiveDesiredYaw = normalizeAngle(
       baseDesiredYaw + normalizeAngle(bestEscapeYaw - baseDesiredYaw) * wBlend,
     );
     targetBias *= 1 - wBlend;
+    if (wBlend > 0.35 && Math.abs(normalizeAngle(effectiveDesiredYaw - yaw)) > 0.45) {
+      speedCap = Math.min(speedCap, Math.max(2.8, frontWallDist * 0.95));
+    }
   } else if (postReverseTimer > 0 && postReverseDir) {
-    // Commit strongly to turning nose out along the post-reverse exit direction until wall ahead clears
-    if (frontWallDist < 6.4 || goalClearDist < 6.0) {
-      const pullOutYaw = normalizeAngle(yaw + postReverseDir * 0.92);
-      const blend = THREE.MathUtils.clamp(postReverseTimer / 0.85, 0.35, 1) * 0.86;
-      effectiveDesiredYaw = normalizeAngle(
-        baseDesiredYaw + normalizeAngle(pullOutYaw - baseDesiredYaw) * blend,
+    // Commit to turning nose out along the post-reverse exit direction only while forward/goal remains cramped
+    if (frontWallDist < 5.0 || goalClearDist < 5.6) {
+      const pullOutYaw = normalizeAngle(yaw + postReverseDir * 1.12);
+      const pullOutSweep = staticBvh.sweepCorridor(
+        pos.x,
+        pos.z,
+        Math.sin(pullOutYaw),
+        Math.cos(pullOutYaw),
+        7.5,
+        selfHalfW + 0.18,
+        0.34,
       );
-      targetBias *= 1 - blend;
+      const pullOutClear = pullOutSweep.clear ? 7.5 : pullOutSweep.t * 7.5;
+      if (pullOutClear > Math.min(frontWallDist, goalClearDist) + 0.45) {
+        const blend = THREE.MathUtils.clamp(postReverseTimer / 0.85, 0.42, 1) * 0.85;
+        effectiveDesiredYaw = normalizeAngle(
+          baseDesiredYaw + normalizeAngle(pullOutYaw - baseDesiredYaw) * blend,
+        );
+        targetBias *= 1 - blend;
+      }
     }
   }
 
-  const speedCapBias = obstacleNearby ? 0.68 : speed > 14 ? 0.34 : 0.68;
+  const speedCapBias = obstacleNearby ? (speed > 14 ? 0.48 : 0.68) : speed > 14 ? 0.18 : 0.34;
   targetBias = THREE.MathUtils.clamp(targetBias, -speedCapBias, speedCapBias);
 
-  const dampRate = obstacleNearby ? 5.6 : speed > 13 ? 3.8 : 4.6;
+  const releasingBias = Math.abs(targetBias) < Math.abs(prevSteerBias);
+  const dampRate = obstacleNearby ? (releasingBias ? 8.5 : 6.4) : releasingBias ? 8.0 : 4.8;
   const nextSteerBias = THREE.MathUtils.damp(prevSteerBias, targetBias, dampRate, dt);
   const desiredYaw = normalizeAngle(effectiveDesiredYaw + nextSteerBias);
+
+  // 9. Collect required-avoidance targets & escape destination for AI debugging & telemetry
+  const avoidTargets: AvoidTargetTelemetry[] = [];
+  const pushAvoidTarget = (tx: number, tz: number, kind: AvoidTargetTelemetry['kind']) => {
+    if (avoidTargets.length >= 4) return;
+    if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
+    for (let i = 0; i < avoidTargets.length; i++) {
+      const existing = avoidTargets[i];
+      if ((existing.x - tx) ** 2 + (existing.z - tz) ** 2 < 2.2 * 2.2) return;
+    }
+    avoidTargets.push({ x: tx, z: tz, kind });
+  };
+
+  if (!frontCorridor.clear && (wallBlocked || frontCorridor.t < 0.72)) {
+    pushAvoidTarget(
+      frontStartX + fwdX * frontWallDist,
+      frontStartZ + fwdZ * frontWallDist,
+      frontCorridor.kind === 'prop' ? 'prop' : 'wall',
+    );
+  }
+  if (!lbRay.clear && lbRay.t < 0.56) {
+    const ox = pos.x + rightX * (selfHalfW * 0.84) + fwdX * (selfHalfL * 0.52);
+    const oz = pos.z + rightZ * (selfHalfW * 0.84) + fwdZ * (selfHalfL * 0.52);
+    const a = yaw + 0.12;
+    pushAvoidTarget(ox + Math.sin(a) * lbDist, oz + Math.cos(a) * lbDist, 'wall');
+  }
+  if (!rbRay.clear && rbRay.t < 0.56) {
+    const ox = pos.x - rightX * (selfHalfW * 0.84) + fwdX * (selfHalfL * 0.52);
+    const oz = pos.z - rightZ * (selfHalfW * 0.84) + fwdZ * (selfHalfL * 0.52);
+    const a = yaw - 0.12;
+    pushAvoidTarget(ox + Math.sin(a) * rbDist, oz + Math.cos(a) * rbDist, 'wall');
+  }
+  if (closestVehicle && (vehicleBlocked || closestGap < 9.5)) {
+    pushAvoidTarget(closestVehicle.x, closestVehicle.z, 'vehicle');
+  }
+  if (closestPedDist < 12.0) {
+    let hitPed: PedestrianActor | null = null;
+    for (const ped of pedestrians) {
+      if (ped.ragdoll.active || ped.dead) continue;
+      const dx = ped.pos.x - pos.x;
+      const dz = ped.pos.z - pos.z;
+      const fwdDist = dx * fwdX + dz * fwdZ;
+      if (Math.abs(fwdDist - closestPedDist) < 0.05 && Math.abs(dx * rightX + dz * rightZ) < selfHalfW + 1.05) {
+        hitPed = ped;
+        break;
+      }
+    }
+    if (hitPed) {
+      pushAvoidTarget(hitPed.pos.x, hitPed.pos.z, 'ped');
+    }
+  }
+
+  const avoidActiveNow =
+    wallBlocked ||
+    vehicleBlocked ||
+    avoidTargets.length > 0 ||
+    Math.abs(nextSteerBias) > 0.05 ||
+    Math.abs(normalizeAngle(effectiveDesiredYaw - baseDesiredYaw)) > 0.08;
+
+  let avoidDest: { x: number; z: number } | null = null;
+  if (avoidActiveNow) {
+    const destLen = Math.min(11.5, Math.max(4.6, speed * 0.58 + 3.6));
+    const dSin = Math.sin(desiredYaw);
+    const dCos = Math.cos(desiredYaw);
+    const destSweep = staticBvh.sweepCorridor(
+      pos.x,
+      pos.z,
+      dSin,
+      dCos,
+      destLen,
+      selfHalfW + 0.14,
+      0.3,
+    );
+    const clearDist = Math.max(2.2, destSweep.clear ? destLen : destSweep.t * destLen);
+    avoidDest = {
+      x: pos.x + dSin * clearDist,
+      z: pos.z + dCos * clearDist,
+    };
+  }
 
   return {
     desiredYaw,
@@ -718,12 +867,15 @@ export function computeAvoidanceSteerAndSpeed(params: {
     wallBlocked,
     vehicleBlocked,
     rearClear,
+    rearCrawlClear,
     rearImmediateBlocked,
     frontEscapeClear,
     preferredTurnDir,
     preferredReverseDir,
     frontWallDist,
     goalClearDist,
+    avoidTargets,
+    avoidDest,
   };
 }
 
@@ -799,8 +951,11 @@ export function updateImpatienceAndReverse(
     state.reverseProgressTimer = progTimer;
 
     const hitRearObstacle = avoid.rearImmediateBlocked;
-    const frontNowOpen = (avoid.frontWallDist ?? 10) >= 5.0;
-    const goalNowOpen = (avoid.goalClearDist ?? 10) >= 5.8 && avoid.frontEscapeClear;
+    const frontNowOpen = (avoid.frontWallDist ?? 10) >= 6.4;
+    const goalNowOpen =
+      (avoid.frontWallDist ?? 10) >= 4.4 &&
+      (avoid.goalClearDist ?? 10) >= 7.0 &&
+      avoid.frontEscapeClear;
     const clearedFrontEarly = revElapsed >= 0.72 && (frontNowOpen || goalNowOpen);
 
     if (state.reverseTimer <= 0 || hitRearObstacle || stalledInReverse || clearedFrontEarly) {
@@ -828,14 +983,17 @@ export function updateImpatienceAndReverse(
       ? reverseThresholdSec * 0.42
       : reverseThresholdSec;
 
+    const canFullReverse = avoid.rearClear && state.stuckTimer >= effThreshold;
+    const canCrawlReverse = !avoid.rearClear && avoid.rearCrawlClear && state.stuckTimer >= effThreshold * 1.45;
+    const deadlockedBoxed = !avoid.rearCrawlClear && state.stuckTimer >= effThreshold * 2.1;
+
     if (
-      avoid.rearClear &&
-      state.stuckTimer >= effThreshold &&
+      (canFullReverse || canCrawlReverse) &&
       (state.postReverseTimer ?? 0) <= 0.28
     ) {
       const stalls = (state.stallCount ?? 0) + 1;
       state.stallCount = stalls;
-      state.reverseTimer = reverseDurationSec * (stalls >= 2 ? 1.32 : 1.0);
+      state.reverseTimer = reverseDurationSec * (canCrawlReverse ? 0.56 : stalls >= 2 ? 1.32 : 1.0);
       state.reverseElapsed = 0;
       state.reverseProgressTimer = 0;
       if (pos) {
@@ -850,6 +1008,15 @@ export function updateImpatienceAndReverse(
       }
       state.stuckTimer = 0;
       return { isReversing: true, justFinishedReverse: false };
+    }
+
+    if (deadlockedBoxed) {
+      const stalls = (state.stallCount ?? 0) + 1;
+      state.stallCount = stalls;
+      state.stuckTimer = 0;
+      state.postReverseTimer = 0.85;
+      state.postReverseDir = avoid.preferredTurnDir;
+      return { isReversing: false, justFinishedReverse: true };
     }
   } else if (actualSpeed > 3.8) {
     state.stuckTimer = Math.max(0, state.stuckTimer - dt * 2.2);

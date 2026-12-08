@@ -4,6 +4,7 @@ import type {
 	AssetManifest,
 	CustomMapAsset,
 	EngineConfigAsset,
+	HumanoidAnimationsAsset,
 	LightbarAssetDef,
 	ProceduralAudioAsset,
 	ProceduralModelAsset,
@@ -64,6 +65,7 @@ export class PackageCompiler {
 		ensureDir(path.join(outRoot, "maps"));
 		ensureDir(path.join(outRoot, "lightbars"));
 		ensureDir(path.join(outRoot, "vehicles"));
+		ensureDir(path.join(outRoot, "animations"));
 		ensureDir(path.join(outRoot, "textures"));
 		ensureDir(path.join(outRoot, "models"));
 		ensureDir(path.join(outRoot, "audio"));
@@ -146,6 +148,23 @@ export class PackageCompiler {
 			const jsonText = JSON.stringify(veh);
 			writeFileSync(path.join(outRoot, rel), jsonText, "utf8");
 			compiledVehicles[id] = rel;
+			smpkFiles.push({
+				path: rel,
+				kind: "json",
+				bytes: encoder.encode(jsonText),
+			});
+		}
+
+		// 5b. Humanoid Animations
+		const compiledAnimations: Record<string, string> = {};
+		for (const [id, webPath] of Object.entries(sourceManifest.animations ?? {})) {
+			const animAsset = readJsonFile<HumanoidAnimationsAsset>(
+				resolvePublicAssetPath(publicDir, webPath),
+			);
+			const rel = `animations/${id}.json`;
+			const jsonText = JSON.stringify(animAsset);
+			writeFileSync(path.join(outRoot, rel), jsonText, "utf8");
+			compiledAnimations[id] = rel;
 			smpkFiles.push({
 				path: rel,
 				kind: "json",
@@ -306,6 +325,7 @@ export class PackageCompiler {
 			materials: materialsRelPath,
 			lightbars: compiledLightbars,
 			vehicles: compiledVehicles,
+			animations: Object.keys(compiledAnimations).length > 0 ? compiledAnimations : undefined,
 			textures: compiledTexUrls,
 			models: compiledModelUrls,
 			audio: compiledAudioUrls,

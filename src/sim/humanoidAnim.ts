@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HumanoidAnimClipDef } from '../assets/assetTypes';
 import { HumanoidRig } from './vehicleModels';
 
 export type HumanoidAnimMode =
@@ -24,7 +25,15 @@ export type HumanoidAnimMode =
   | 'treat_injured'
   | 'panic_cower'
   | 'ragdoll_recover'
-  | 'dead_flat';
+  | 'dead_flat'
+  | 'arrest_cuff'
+  | 'cuffed_idle'
+  | 'cuffed_walk'
+  | 'cuffed_seated'
+  | 'surrender_hands'
+  | 'investigate_sweep'
+  | 'search_scan'
+  | 'melee_strike';
 
 export interface RigidPoseOptions {
   phase?: number;
@@ -119,13 +128,102 @@ export function createHumanoidAnimState(): HumanoidAnimState {
 
 const _rigAnimFallbackCache = new WeakMap<HumanoidRig, HumanoidAnimState>();
 
+let jsonAnimClips: Record<string, HumanoidAnimClipDef> = {};
+
+export function registerJsonHumanoidAnimations(
+  clips?: Record<string, HumanoidAnimClipDef>,
+): void {
+  jsonAnimClips = clips ? { ...clips } : {};
+}
+
+export function getRegisteredHumanoidAnimClips(): Record<string, HumanoidAnimClipDef> {
+  return jsonAnimClips;
+}
+
 function getDefaultBlendDuration(from: HumanoidAnimMode, to: HumanoidAnimMode): number {
   if (to === 'dead_flat') return 0.14;
-  if (to === 'jump' || to === 'suppressed' || to === 'panic_cower') return 0.1;
-  if (to === 'aim_pistol' || to === 'aim_rifle') return 0.12;
-  if (to === 'boarding' || to === 'dismounting' || to === 'seated') return 0.22;
-  if (from === 'seated' || to === 'ragdoll_recover') return 0.28;
+  if (to === 'jump' || to === 'suppressed' || to === 'panic_cower' || to === 'melee_strike') return 0.1;
+  if (to === 'aim_pistol' || to === 'aim_rifle' || to === 'arrest_cuff') return 0.12;
+  if (
+    to === 'boarding' ||
+    to === 'dismounting' ||
+    to === 'seated' ||
+    to === 'cuffed_seated'
+  ) {
+    return 0.22;
+  }
+  if (from === 'seated' || from === 'cuffed_seated' || to === 'ragdoll_recover') return 0.28;
   return 0.18;
+}
+
+function applyJsonPoseOverrides(base: JointPose, p: HumanoidAnimClipDef['keyframes'][number]['pose']): JointPose {
+  return {
+    ...base,
+    torsoYOffset: p.torsoYOffset ?? base.torsoYOffset,
+    torsoPitch: p.torsoPitch ?? base.torsoPitch,
+    torsoYaw: p.torsoYaw ?? base.torsoYaw,
+    torsoRoll: p.torsoRoll ?? base.torsoRoll,
+    headPitch: p.headPitch ?? base.headPitch,
+    headYaw: p.headYaw ?? base.headYaw,
+    leftLegX: p.leftLegX ?? base.leftLegX,
+    leftLegZ: p.leftLegZ ?? base.leftLegZ,
+    rightLegX: p.rightLegX ?? base.rightLegX,
+    rightLegZ: p.rightLegZ ?? base.rightLegZ,
+    leftArmX: p.leftArmX ?? base.leftArmX,
+    leftArmZ: p.leftArmZ ?? base.leftArmZ,
+    rightArmX: p.rightArmX ?? base.rightArmX,
+    rightArmZ: p.rightArmZ ?? base.rightArmZ,
+  };
+}
+
+function sampleJsonClipPose(
+  def: HumanoidAnimClipDef,
+  clip: HumanoidAnimMode,
+  torsoBaseY: number,
+  phase: number,
+  t: number,
+  opts: RigidPoseOptions,
+): JointPose {
+  const kfs = def.keyframes;
+  const duration = Math.max(0.05, def.duration || kfs[kfs.length - 1]?.t || 1);
+  const localT = def.loop === false ? Math.min(duration, Math.max(0, t)) : ((t % duration) + duration) % duration;
+
+  let k0 = kfs[0];
+  let k1 = kfs[kfs.length - 1] ?? kfs[0];
+  for (let i = 0; i < kfs.length - 1; i++) {
+    if (localT >= kfs[i].t && localT <= kfs[i + 1].t) {
+      k0 = kfs[i];
+      k1 = kfs[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(0.0001, k1.t - k0.t);
+  const alpha = k0 === k1 ? 0 : THREE.MathUtils.clamp((localT - k0.t) / span, 0, 1);
+
+  const neutral = createNeutralJointPose();
+  const pose0 = applyJsonPoseOverrides(neutral, k0.pose);
+  const pose1 = applyJsonPoseOverrides(neutral, k1.pose);
+  const out = lerpJointPose(pose0, pose1, alpha);
+
+  if (clip === 'cuffed_walk') {
+    const stride = Math.sin(phase) * 0.46;
+    out.leftLegX = stride;
+    out.rightLegX = -stride;
+    out.torsoYOffset += Math.abs(Math.sin(phase)) * 0.022;
+  } else if (clip === 'cuffed_seated') {
+    const hipY = opts.hipY ?? Math.max(0.44, torsoBaseY - 0.34);
+    const seatedPitch = opts.seatedPitch ?? -1.46;
+    out.torsoYOffset = hipY - torsoBaseY;
+    out.torsoScaleX = 0.92;
+    out.torsoScaleY = opts.torsoScaleY ?? 0.84;
+    out.torsoScaleZ = 0.92;
+    out.leftLegX = seatedPitch;
+    out.rightLegX = seatedPitch;
+  }
+
+  out.headYaw += (opts.headLookYaw ?? 0) * 0.55;
+  out.headPitch += (opts.headLookPitch ?? 0) * 0.55;
+  return out;
 }
 
 function evalClipPose(
@@ -135,6 +233,11 @@ function evalClipPose(
   t: number,
   opts: RigidPoseOptions,
 ): JointPose {
+  const jsonDef = jsonAnimClips[clip];
+  if (jsonDef && jsonDef.keyframes.length > 0) {
+    return sampleJsonClipPose(jsonDef, clip, torsoBaseY, phase, t, opts);
+  }
+
   const recoil = opts.recoilKick ?? 0;
   const headLookYaw = opts.headLookYaw ?? 0;
   const headLookPitch = opts.headLookPitch ?? 0;
@@ -508,6 +611,115 @@ function evalClipPose(
       out.rightArmZ = -0.28 * (1 - p);
       return out;
     }
+
+    case 'arrest_cuff': {
+      const cyc = Math.sin(t * 4.8);
+      out.torsoYOffset = -0.06;
+      out.torsoPitch = 0.36 + cyc * 0.04;
+      out.torsoYaw = cyc * 0.12;
+      out.headPitch = 0.28;
+      out.headYaw = headLookYaw * 0.4;
+      out.leftLegX = 0.15;
+      out.rightLegX = -0.15;
+      out.leftArmX = -1.05 + cyc * 0.14;
+      out.leftArmZ = -0.28;
+      out.rightArmX = -1.12 - cyc * 0.14;
+      out.rightArmZ = 0.28;
+      return out;
+    }
+
+    case 'cuffed_idle': {
+      out.torsoPitch = 0.13;
+      out.headPitch = 0.24;
+      out.headYaw = Math.sin(t * 1.4) * 0.16 + headLookYaw * 0.4;
+      out.leftArmX = 0.43;
+      out.leftArmZ = -0.33;
+      out.rightArmX = 0.43;
+      out.rightArmZ = 0.33;
+      return out;
+    }
+
+    case 'cuffed_walk': {
+      const swing = Math.sin(phase) * 0.46;
+      out.torsoYOffset = Math.abs(Math.sin(phase)) * 0.022;
+      out.torsoPitch = 0.14;
+      out.headPitch = 0.2;
+      out.leftLegX = swing;
+      out.rightLegX = -swing;
+      out.leftArmX = 0.45;
+      out.leftArmZ = -0.33;
+      out.rightArmX = 0.45;
+      out.rightArmZ = 0.33;
+      return out;
+    }
+
+    case 'cuffed_seated': {
+      const hipY = opts.hipY ?? Math.max(0.44, torsoBaseY - 0.34);
+      const seatedPitch = opts.seatedPitch ?? -1.46;
+      out.torsoYOffset = hipY - torsoBaseY;
+      out.torsoScaleX = 0.92;
+      out.torsoScaleY = opts.torsoScaleY ?? 0.84;
+      out.torsoScaleZ = 0.92;
+      out.torsoPitch = 0.16;
+      out.headPitch = 0.2;
+      out.headYaw = Math.sin(t * 1.5) * 0.1;
+      out.leftLegX = seatedPitch;
+      out.rightLegX = seatedPitch;
+      out.leftArmX = 0.38;
+      out.leftArmZ = -0.3;
+      out.rightArmX = 0.38;
+      out.rightArmZ = 0.3;
+      return out;
+    }
+
+    case 'surrender_hands': {
+      const sway = Math.sin(t * 2.2) * 0.05;
+      out.torsoPitch = -0.04;
+      out.headPitch = 0.16;
+      out.headYaw = Math.sin(t * 1.8) * 0.18;
+      out.leftArmX = -2.68 + sway;
+      out.leftArmZ = 0.28;
+      out.rightArmX = -2.68 - sway;
+      out.rightArmZ = -0.28;
+      return out;
+    }
+
+    case 'investigate_sweep': {
+      const sweep = Math.sin(t * 2.6);
+      out.torsoYOffset = -0.08;
+      out.torsoPitch = 0.27;
+      out.torsoYaw = sweep * 0.32;
+      out.headPitch = 0.33;
+      out.headYaw = sweep * 0.42;
+      out.leftArmX = -0.65 - sweep * 0.12;
+      out.leftArmZ = 0.15;
+      out.rightArmX = -0.65 + sweep * 0.2;
+      out.rightArmZ = -0.15;
+      return out;
+    }
+
+    case 'search_scan': {
+      const scan = Math.sin(t * 3.1);
+      out.torsoPitch = 0.12;
+      out.torsoYaw = scan * 0.28;
+      out.headPitch = 0.05;
+      out.headYaw = scan * 0.52 + headLookYaw * 0.4;
+      out.leftArmX = -0.72;
+      out.leftArmZ = -0.22;
+      out.rightArmX = -0.92;
+      out.rightArmZ = 0.22;
+      return out;
+    }
+
+    case 'melee_strike': {
+      const swing = Math.sin((t % 0.58) / 0.58 * Math.PI);
+      out.torsoPitch = 0.08 + swing * 0.26;
+      out.torsoYaw = 0.45 - swing * 0.95;
+      out.leftArmX = -0.4;
+      out.rightArmX = -2.15 + swing * 1.7;
+      out.rightArmZ = -0.25 + swing * 0.6;
+      return out;
+    }
   }
 }
 
@@ -653,10 +865,11 @@ export function stepHumanoidAnim(
   const c = anim.cur;
   const hipY = rig.torsoBaseY + c.torsoYOffset;
 
+  const isSeatedPose = anim.baseClip === 'seated' || anim.baseClip === 'cuffed_seated';
   rig.torso.scale.set(c.torsoScaleX, c.torsoScaleY, c.torsoScaleZ);
   rig.torso.position.y = hipY;
-  rig.leftLeg.position.y = anim.baseClip === 'seated' || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
-  rig.rightLeg.position.y = anim.baseClip === 'seated' || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
+  rig.leftLeg.position.y = isSeatedPose || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
+  rig.rightLeg.position.y = isSeatedPose || c.torsoScaleY < 0.98 ? hipY : rig.torsoBaseY;
 
   rig.torso.rotation.set(c.torsoPitch, c.torsoYaw, c.torsoRoll);
   rig.head.rotation.set(c.headPitch, c.headYaw, 0);
@@ -665,14 +878,14 @@ export function stepHumanoidAnim(
   rig.leftArm.rotation.set(c.leftArmX, 0, c.leftArmZ);
   rig.rightArm.rotation.set(c.rightArmX, 0, c.rightArmZ);
 
-  if (anim.baseClip === 'seated') {
+  if (isSeatedPose) {
     rig.root.rotation.set(0, 0, 0);
   } else if (anim.recoverBlend > 0) {
     rig.root.rotation.x = c.rootPitch;
     rig.root.rotation.z = 0;
   }
 
-  if (anim.baseClip === 'dead_flat' || anim.baseClip === 'seated') {
+  if (anim.baseClip === 'dead_flat' || isSeatedPose) {
     if (rig.muzzleFlash) rig.muzzleFlash.visible = false;
   }
 }

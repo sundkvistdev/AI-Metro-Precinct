@@ -1,5 +1,5 @@
 {
-  "format": "jdata-vehicle-v3",
+  "format": "jdata-vehicle-v4",
   "id": "police_apc",
   "role": "police",
   "label": "Armored Tactical APC",
@@ -9,6 +9,53 @@
   "defaultLightbarId": "visor_stealth",
   "weaponKind": "rifle",
   "isHeavyUnit": true,
+  "lightbarMount": [0, 2.31, 0.68],
+  "seats": [
+    {
+      "slotIndex": 0,
+      "role": "driver",
+      "hingePartId": "door_hinge_fl",
+      "localOffset": [0.44, 1.16, 1.15],
+      "enterOffset": [1.74, 0, 1.1],
+      "exitOffset": [1.66, 0, 0.9],
+      "mountPoint": [1.74, 0, 1.1],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": true, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 1,
+      "role": "passenger",
+      "hingePartId": "door_hinge_fr",
+      "localOffset": [-0.44, 1.16, 1.15],
+      "enterOffset": [-1.74, 0, 1.1],
+      "exitOffset": [-1.66, 0, 0.9],
+      "mountPoint": [-1.74, 0, 1.1],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 2,
+      "role": "crew",
+      "hingePartId": "door_hinge_rear_l",
+      "localOffset": [0.5, 1.12, -1.05],
+      "enterOffset": [0.58, 0, -3.15],
+      "exitOffset": [0.68, 0, -3.0],
+      "mountPoint": [0.58, 0, -3.15],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": true, "allowPrisoner": true }
+    },
+    {
+      "slotIndex": 3,
+      "role": "crew",
+      "hingePartId": "door_hinge_rear_r",
+      "localOffset": [-0.5, 1.12, -1.05],
+      "enterOffset": [-0.58, 0, -3.15],
+      "exitOffset": [-0.68, 0, -3.0],
+      "mountPoint": [-0.58, 0, -3.15],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": true, "allowPrisoner": true }
+    }
+  ],
   "chassis": {
     "modelRef": "police_apc",
     "wheelRadius": 0.48,

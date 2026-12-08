@@ -448,10 +448,6 @@ export class StaticObstacleBVH {
     const qMinZ = Math.min(z0, z1) - wz;
     const qMaxZ = Math.max(z0, z1) + wz;
 
-    const midX = (x0 + x1) * 0.5;
-    const midZ = (z0 + z1) * 0.5;
-    const halfLen = length * 0.5;
-
     let bestT = 1.0;
     let sp = 0;
     this.stack[sp++] = 0;
@@ -482,37 +478,25 @@ export class StaticObstacleBVH {
           const bHalfD = (b.halfD ?? (b.maxZ - b.minZ) * 0.5) + extra;
           const rot = b.rotationY ?? 0;
 
-          let extF: number;
-          let extR: number;
+          let bRx = 1;
+          let bRz = 0;
+          let bFx = 0;
+          let bFz = 1;
           if (Math.abs(rot) > 1e-4) {
             const cosR = Math.cos(rot);
             const sinR = Math.sin(rot);
-            const bRx = cosR;
-            const bRz = -sinR;
-            const bFx = sinR;
-            const bFz = cosR;
-
-            const mdx = midX - bx;
-            const mdz = midZ - bz;
-            const corrProjX =
-              Math.abs(fx * bRx + fz * bRz) * halfLen +
-              Math.abs(rx * bRx + rz * bRz) * halfWidth;
-            if (Math.abs(mdx * bRx + mdz * bRz) > bHalfW + corrProjX) continue;
-            const corrProjZ =
-              Math.abs(fx * bFx + fz * bFz) * halfLen +
-              Math.abs(rx * bFx + rz * bFz) * halfWidth;
-            if (Math.abs(mdx * bFx + mdz * bFz) > bHalfD + corrProjZ) continue;
-
-            extF =
-              Math.abs(bRx * fx + bRz * fz) * bHalfW +
-              Math.abs(bFx * fx + bFz * fz) * bHalfD;
-            extR =
-              Math.abs(bRx * rx + bRz * rz) * bHalfW +
-              Math.abs(bFx * rx + bFz * rz) * bHalfD;
-          } else {
-            extF = Math.abs(fx) * bHalfW + Math.abs(fz) * bHalfD;
-            extR = Math.abs(rx) * bHalfW + Math.abs(rz) * bHalfD;
+            bRx = cosR;
+            bRz = -sinR;
+            bFx = sinR;
+            bFz = cosR;
           }
+
+          const extF =
+            Math.abs(bRx * fx + bRz * fz) * bHalfW +
+            Math.abs(bFx * fx + bFz * fz) * bHalfD;
+          const extR =
+            Math.abs(bRx * rx + bRz * rz) * bHalfW +
+            Math.abs(bFx * rx + bFz * rz) * bHalfD;
 
           const dx = bx - x0;
           const dz = bz - z0;
@@ -522,11 +506,55 @@ export class StaticObstacleBVH {
           const locF = dx * fx + dz * fz;
           if (locF + extF < 0 || locF - extF > length) continue;
 
-          const hitT = Math.max(0, locF - extF) / length;
-          if (hitT < bestT) {
-            bestT = hitT;
+          // Exact spacetime SAT t-interval across [0, 1] x F-axis x Box-Local-X x Box-Local-Z
+          let tEnter = Math.max(0, (locF - extF) / length);
+          let tExit = Math.min(1, (locF + extF) / length);
+          if (tEnter > tExit) continue;
+
+          // Start vector relative to box center in box local frame: P0 - B = (-dx, -dz)
+          const p0x = -dx * bRx - dz * bRz;
+          const p0z = -dx * bFx - dz * bFz;
+          const vx = fx * length * bRx + fz * length * bRz;
+          const vz = fx * length * bFx + fz * length * bFz;
+          const padX = Math.abs(rx * bRx + rz * bRz) * halfWidth;
+          const padZ = Math.abs(rx * bFx + rz * bFz) * halfWidth;
+          const limX = bHalfW + padX;
+          const limZ = bHalfD + padZ;
+
+          if (Math.abs(vx) < 1e-6) {
+            if (p0x < -limX || p0x > limX) continue;
+          } else {
+            let t1 = (-limX - p0x) / vx;
+            let t2 = (limX - p0x) / vx;
+            if (t1 > t2) {
+              const tmp = t1;
+              t1 = t2;
+              t2 = tmp;
+            }
+            tEnter = Math.max(tEnter, t1);
+            tExit = Math.min(tExit, t2);
+            if (tEnter > tExit) continue;
+          }
+
+          if (Math.abs(vz) < 1e-6) {
+            if (p0z < -limZ || p0z > limZ) continue;
+          } else {
+            let t1 = (-limZ - p0z) / vz;
+            let t2 = (limZ - p0z) / vz;
+            if (t1 > t2) {
+              const tmp = t1;
+              t1 = t2;
+              t2 = tmp;
+            }
+            tEnter = Math.max(tEnter, t1);
+            tExit = Math.min(tExit, t2);
+            if (tEnter > tExit) continue;
+          }
+
+          if (tEnter < bestT) {
+            bestT = tEnter;
             out.clear = false;
-            out.t = hitT;
+            out.t = tEnter;
             out.hitLat = locR;
             out.kind = b.kind;
           }

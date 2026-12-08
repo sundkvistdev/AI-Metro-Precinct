@@ -59,7 +59,12 @@ export type PoliceUnitGoalId =
   | 'IMMOBILIZED_HOLD'
   | 'RETREAT_TO_STATION'
   | 'DEPLOY_SPIKES'
+  | 'ARREST_SUSPECT'
+  | 'ESCORT_PRISONER'
+  | 'TRANSPORT_PRISONER'
   | 'ENGAGE_ON_FOOT'
+  | 'SEARCH_AREA'
+  | 'INVESTIGATE_SCENE'
   | 'PURSUE_VEHICLE'
   | 'RESPOND_TO_CALL'
   | 'MANUAL_FOOT_PATROL'
@@ -79,6 +84,28 @@ export enum CrimeType {
 export type PoliceVehicleKind = 'sedan' | 'suv' | 'van' | 'apc' | (string & {});
 
 export type WeaponKind = 'pistol' | 'rifle';
+
+export type SuspectArsenalKind = 'unarmed' | 'knife' | 'bat' | 'pistol' | 'rifle';
+
+export type CustodyState = 'free' | 'surrendering' | 'cuffed' | 'in_cruiser' | 'booked';
+
+export type LightbarStage =
+  | 'off'
+  | 'cruise'
+  | 'rear_amber'
+  | 'code2'
+  | 'code3'
+  | 'scene_flood';
+
+export interface VehicleSeatSummary {
+  slotIndex: number;
+  role: string;
+  occupiedByKind: 'officer' | 'prisoner' | null;
+  occupantId: string | null;
+  canDrive: boolean;
+  allowOfficer: boolean;
+  allowPrisoner: boolean;
+}
 
 export type IncidentStatus =
   | 'reported'
@@ -142,6 +169,15 @@ export interface UnitSummary {
   reversing: boolean;
   seatedCount?: number;
   seatCapacity?: number;
+  lightbarStage: LightbarStage;
+  takedownsOn: boolean;
+  alleyOn: boolean;
+  advisorOn: boolean;
+  hasDriver: boolean;
+  canOperateLights: boolean;
+  canOperateSiren: boolean;
+  prisonerCount: number;
+  seats: VehicleSeatSummary[];
 }
 
 export interface OfficerSummary {
@@ -173,6 +209,10 @@ export interface CrimeSummary {
   suspectAlive: boolean;
   suspectHp: number;
   suspectWeaponKind: WeaponKind;
+  suspectArsenal: SuspectArsenalKind;
+  wantedLevel: number;
+  wantedReason: string;
+  custodyState: CustodyState;
   inVehiclePursuit: boolean;
   vehicleHp: number;
   assignedUnitCallsign: string | null;
@@ -260,6 +300,7 @@ export interface SimSnapshot {
   officers: OfficerSummary[];
   activeCrimes: CrimeSummary[];
   neutralizedCount: number;
+  arrestedCount: number;
   casualtyCount: number;
   debrisCount: number;
   persistentWreckCount: number;
@@ -270,6 +311,7 @@ export interface SimSnapshot {
   selectedUnitId: string;
   selectedOfficerId?: string | null;
   lightbarMode: LightbarMode;
+  fleetLightbarStage?: LightbarStage;
   activeLightbarId: string;
   availableLightbars: Array<{ id: string; name: string }>;
   sirenPattern: SirenPattern;

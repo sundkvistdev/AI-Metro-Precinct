@@ -1,5 +1,5 @@
 {
-  "format": "jdata-lightbar-v3",
+  "format": "jdata-lightbar-v4",
   "id": "vector_v_pods",
   "name": "Vector V-Pods + Advisor",
   "hardwareStyle": "vector_pods",
@@ -9,6 +9,10 @@
   "hasCookies": false,
   "hasGrilleStrobes": false,
   "hasRearDeck": true,
+  "hasCruiseLights": true,
+  "hasTakedowns": true,
+  "hasAlleyLights": true,
+  "defaultStage": "code3",
   "leftColor": "#ff2020",
   "rightColor": "#2070ff",
   "centerColor": "#ffffff",

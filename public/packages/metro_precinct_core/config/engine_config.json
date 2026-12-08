@@ -94,6 +94,18 @@
 				"priority": 85
 			},
 			{
+				"id": "ESCORT_PRISONER",
+				"label": "Escort & Book Cuffed Prisoner",
+				"enabled": true,
+				"priority": 84
+			},
+			{
+				"id": "TRANSPORT_PRISONER",
+				"label": "Transport Prisoner in Cruiser",
+				"enabled": true,
+				"priority": 82
+			},
+			{
 				"id": "DISMOUNT_COMBAT",
 				"label": "Dismount & Engage Foot Target",
 				"enabled": true,
@@ -119,6 +131,18 @@
 				"params": {
 					"approachDist": 16
 				}
+			},
+			{
+				"id": "SEARCH_AREA",
+				"label": "On-Foot Area Search",
+				"enabled": true,
+				"priority": 60
+			},
+			{
+				"id": "INVESTIGATE_SCENE",
+				"label": "Investigate Resolved Scene",
+				"enabled": true,
+				"priority": 55
 			},
 			{
 				"id": "BOARD_CRUISER",

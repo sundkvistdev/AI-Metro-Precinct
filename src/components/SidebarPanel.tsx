@@ -36,6 +36,7 @@ import {
   BackupMode,
   CameraMode,
   DrivingMode,
+  LightbarStage,
   SimSnapshot,
   SirenPattern,
   UnitStatus,
@@ -66,6 +67,12 @@ export interface SidebarPanelProps {
   onSelectOfficer?: (id: string) => void;
   onSetUnitBaseColor: (unitId: string, colorHex: number) => void;
   onSetLightbarById: (lightbarId: string) => void;
+  onSetUnitLightbarStage: (unitId: string, stage: LightbarStage) => void;
+  onResetUnitLightbarAuto: (unitId: string) => void;
+  onSetFleetLightbarStage: (stage: LightbarStage | null) => void;
+  onToggleUnitTakedowns: (unitId: string) => void;
+  onToggleUnitAlleyLights: (unitId: string) => void;
+  onToggleUnitTrafficAdvisor: (unitId: string) => void;
   onSetSirenPattern: (pattern: SirenPattern) => void;
   onSetDrivingMode: (mode: DrivingMode) => void;
   onSetBackupMode: (mode: BackupMode) => void;
@@ -181,6 +188,12 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
     onSelectOfficer,
     onSetUnitBaseColor,
     onSetLightbarById,
+    onSetUnitLightbarStage,
+    onResetUnitLightbarAuto,
+    onSetFleetLightbarStage,
+    onToggleUnitTakedowns,
+    onToggleUnitAlleyLights,
+    onToggleUnitTrafficAdvisor,
     onSetSirenPattern,
     onSetDrivingMode,
     onSetBackupMode,
@@ -249,7 +262,12 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
       (u.status === UnitStatus.AtStation || u.status === UnitStatus.Returning),
   );
   const canRequestBackup =
-    hasStandbyUnit && snapshot.activeCrimes.some((c) => c.suspectAlive);
+    hasStandbyUnit &&
+    snapshot.activeCrimes.some(
+      (c) =>
+        c.suspectAlive &&
+        (c.custodyState === 'free' || c.custodyState === 'surrendering'),
+    );
   const hasActivePursuit = snapshot.activeCrimes.some(
     (c) => c.suspectAlive && c.inVehiclePursuit,
   );
@@ -431,7 +449,159 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                             ? `Case #${selectedUnit.assignedCaseNumber} (${selectedUnit.assignedRole ?? 'assigned'})`
                             : 'Unassigned'}
                         </span>
-                        <span>Lightbar: {selectedUnit.lightbarId}</span>
+                        <span>
+                          Stage: {selectedUnit.lightbarStage.toUpperCase()} · {selectedUnit.lightbarId}
+                        </span>
+                      </div>
+                      {selectedUnit.mounted && !selectedUnit.hasDriver && (
+                        <div className="text-amber-300 font-semibold">
+                          NO DRIVER SEATED — driving &amp; siren locked
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedUnit.seats.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-zinc-400 uppercase tracking-wider font-mono-tabular">
+                          <span>Seat Map</span>
+                          <span>
+                            {selectedUnit.prisonerCount > 0
+                              ? `${selectedUnit.prisonerCount} Prisoner`
+                              : selectedUnit.hasDriver
+                              ? 'Driver Ready'
+                              : 'No Driver'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1 font-mono-tabular text-[10px]">
+                          {selectedUnit.seats.map((seat) => {
+                            const roleShort = seat.canDrive
+                              ? `S${seat.slotIndex + 1} DRV`
+                              : seat.allowPrisoner && !seat.allowOfficer
+                              ? `S${seat.slotIndex + 1} PRIS`
+                              : `S${seat.slotIndex + 1} ${seat.role.slice(0, 4).toUpperCase()}`;
+                            const occText =
+                              seat.occupiedByKind === 'officer'
+                                ? 'OFFICER'
+                                : seat.occupiedByKind === 'prisoner'
+                                ? 'PRISONER'
+                                : 'EMPTY';
+                            return (
+                              <div
+                                key={seat.slotIndex}
+                                className={`flex items-center justify-between border px-1.5 py-1 rounded-none ${
+                                  seat.occupiedByKind === 'prisoner'
+                                    ? 'border-amber-400/80 bg-amber-900/40 text-amber-100'
+                                    : seat.occupiedByKind === 'officer'
+                                    ? 'border-sky-400/70 bg-sky-900/35 text-sky-100'
+                                    : 'border-zinc-700 bg-zinc-900/60 text-zinc-400'
+                                }`}
+                              >
+                                <span className="font-semibold">{roleShort}</span>
+                                <span>{occText}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1 border border-zinc-700 bg-zinc-900/60 p-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono-tabular">
+                        <span className="text-zinc-300 uppercase tracking-wider">
+                          Emergency Lighting
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onResetUnitLightbarAuto(selectedUnit.id)}
+                          className="border border-zinc-600 bg-zinc-800 px-1.5 py-0.5 text-[9px] text-zinc-200 hover:bg-zinc-700 cursor-pointer rounded-none"
+                          title="Return lightbar stage to automatic AI state control"
+                        >
+                          AUTO
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 font-mono-tabular text-[10px]">
+                        {(
+                          [
+                            { stage: 'off', label: 'OFF' },
+                            { stage: 'cruise', label: 'CRUISE' },
+                            { stage: 'rear_amber', label: 'AMBER' },
+                            { stage: 'code2', label: 'CODE 2' },
+                            { stage: 'code3', label: 'CODE 3' },
+                            { stage: 'scene_flood', label: 'FLOOD' },
+                          ] as Array<{ stage: LightbarStage; label: string }>
+                        ).map((item) => {
+                          const active = selectedUnit.lightbarStage === item.stage;
+                          const disabled =
+                            item.stage !== 'off' && !selectedUnit.canOperateLights;
+                          return (
+                            <button
+                              key={item.stage}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() =>
+                                onSetUnitLightbarStage(selectedUnit.id, item.stage)
+                              }
+                              title={
+                                disabled
+                                  ? 'Requires officer seated in front lighting control seat'
+                                  : `Set lightbar stage to ${item.label}`
+                              }
+                              className={`border py-1 font-semibold rounded-none ${
+                                disabled
+                                  ? 'border-zinc-700 bg-zinc-800/60 text-zinc-600 cursor-not-allowed'
+                                  : active
+                                  ? 'border-sky-400 bg-sky-600 text-white cursor-pointer'
+                                  : 'border-zinc-600 bg-zinc-800 text-zinc-200 hover:bg-zinc-700 cursor-pointer'
+                              }`}
+                            >
+                              {item.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 font-mono-tabular text-[10px]">
+                        <button
+                          type="button"
+                          disabled={!selectedUnit.takedownsOn && !selectedUnit.canOperateLights}
+                          onClick={() => onToggleUnitTakedowns(selectedUnit.id)}
+                          className={`border py-1 font-medium rounded-none ${
+                            !selectedUnit.takedownsOn && !selectedUnit.canOperateLights
+                              ? 'border-zinc-700 bg-zinc-800/60 text-zinc-600 cursor-not-allowed'
+                              : selectedUnit.takedownsOn
+                              ? 'border-zinc-200 bg-zinc-100 text-zinc-900 cursor-pointer'
+                              : 'border-zinc-600 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 cursor-pointer'
+                          }`}
+                        >
+                          TD {selectedUnit.takedownsOn ? 'ON' : 'OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!selectedUnit.alleyOn && !selectedUnit.canOperateLights}
+                          onClick={() => onToggleUnitAlleyLights(selectedUnit.id)}
+                          className={`border py-1 font-medium rounded-none ${
+                            !selectedUnit.alleyOn && !selectedUnit.canOperateLights
+                              ? 'border-zinc-700 bg-zinc-800/60 text-zinc-600 cursor-not-allowed'
+                              : selectedUnit.alleyOn
+                              ? 'border-zinc-200 bg-zinc-100 text-zinc-900 cursor-pointer'
+                              : 'border-zinc-600 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 cursor-pointer'
+                          }`}
+                        >
+                          ALLEY {selectedUnit.alleyOn ? 'ON' : 'OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!selectedUnit.advisorOn && !selectedUnit.canOperateLights}
+                          onClick={() => onToggleUnitTrafficAdvisor(selectedUnit.id)}
+                          className={`border py-1 font-medium rounded-none ${
+                            !selectedUnit.advisorOn && !selectedUnit.canOperateLights
+                              ? 'border-zinc-700 bg-zinc-800/60 text-zinc-600 cursor-not-allowed'
+                              : selectedUnit.advisorOn
+                              ? 'border-amber-400 bg-amber-500 text-zinc-950 font-semibold cursor-pointer'
+                              : 'border-zinc-600 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 cursor-pointer'
+                          }`}
+                        >
+                          ADV {selectedUnit.advisorOn ? 'ON' : 'OFF'}
+                        </button>
                       </div>
                     </div>
 
@@ -790,6 +960,19 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                               </div>
 
                               <div className="flex items-center justify-between gap-1 text-[10px] font-mono-tabular text-zinc-300">
+                                <span className="truncate">
+                                  <span className="text-amber-300">
+                                    {'★'.repeat(Math.max(1, Math.min(5, crime.wantedLevel)))}
+                                    {'☆'.repeat(Math.max(0, 5 - crime.wantedLevel))}
+                                  </span>{' '}
+                                  · {crime.wantedReason}
+                                </span>
+                                <span className="shrink-0 uppercase text-zinc-200 border border-zinc-600 bg-zinc-900 px-1">
+                                  {crime.suspectArsenal}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1 text-[10px] font-mono-tabular text-zinc-300">
                                 <span>
                                   {crime.district} ·{' '}
                                   <span
@@ -809,7 +992,9 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                                   </span>
                                 </span>
                                 <span>
-                                  {!crime.suspectAlive
+                                  {crime.custodyState !== 'free'
+                                    ? crime.custodyState.replace('_', ' ').toUpperCase()
+                                    : !crime.suspectAlive
                                     ? 'Neutralized'
                                     : crime.inVehiclePursuit
                                     ? `Veh ${crime.vehicleHp}%`
@@ -1031,6 +1216,50 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = (props) => {
                           {lb.name}
                         </button>
                       ))}
+                    </div>
+                    <div className="border-t border-zinc-700 pt-1.5 space-y-1">
+                      <div className="flex items-center justify-between text-[10px] font-mono-tabular text-zinc-300">
+                        <span>Fleet Lighting Stage</span>
+                        <span className="text-sky-300 uppercase">
+                          {snapshot.fleetLightbarStage ?? 'AUTO'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1 font-mono-tabular text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => onSetFleetLightbarStage(null)}
+                          className={`border py-1 font-medium cursor-pointer rounded-none ${
+                            !snapshot.fleetLightbarStage
+                              ? 'border-sky-400 bg-sky-600 text-white'
+                              : 'border-zinc-600 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                          }`}
+                        >
+                          AUTO
+                        </button>
+                        {(
+                          [
+                            { stage: 'off', label: 'OFF' },
+                            { stage: 'cruise', label: 'CRUISE' },
+                            { stage: 'rear_amber', label: 'AMBER' },
+                            { stage: 'code2', label: 'CODE 2' },
+                            { stage: 'code3', label: 'CODE 3' },
+                            { stage: 'scene_flood', label: 'FLOOD' },
+                          ] as Array<{ stage: LightbarStage; label: string }>
+                        ).map((item) => (
+                          <button
+                            key={item.stage}
+                            type="button"
+                            onClick={() => onSetFleetLightbarStage(item.stage)}
+                            className={`border py-1 font-medium cursor-pointer rounded-none ${
+                              snapshot.fleetLightbarStage === item.stage
+                                ? 'border-sky-400 bg-sky-600 text-white'
+                                : 'border-zinc-600 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 

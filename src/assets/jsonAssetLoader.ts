@@ -5,6 +5,8 @@ import {
   AssetManifest,
   CustomMapAsset,
   EngineConfigAsset,
+  HumanoidAnimClipDef,
+  HumanoidAnimationsAsset,
   ImportedMediaAsset,
   LightbarAssetDef,
   LoadedJsonAssets,
@@ -336,7 +338,7 @@ export function validateAudioAsset(raw: unknown): raw is ProceduralAudioAsset {
 export function validateLightbarAsset(raw: unknown): raw is LightbarAssetDef {
   if (!isObjectRecord(raw)) return false;
   return (
-    raw.format === 'jdata-lightbar-v3' &&
+    (raw.format === 'jdata-lightbar-v3' || raw.format === 'jdata-lightbar-v4') &&
     typeof raw.id === 'string' &&
     typeof raw.name === 'string' &&
     typeof raw.hardwareStyle === 'string' &&
@@ -348,11 +350,20 @@ export function validateLightbarAsset(raw: unknown): raw is LightbarAssetDef {
 export function validateVehicleAsset(raw: unknown): raw is VehicleAssetDef {
   if (!isObjectRecord(raw)) return false;
   return (
-    raw.format === 'jdata-vehicle-v3' &&
+    (raw.format === 'jdata-vehicle-v3' || raw.format === 'jdata-vehicle-v4') &&
     typeof raw.id === 'string' &&
     typeof raw.vehicleKind === 'string' &&
     typeof raw.modelRef === 'string' &&
     isObjectRecord(raw.chassis)
+  );
+}
+
+export function validateAnimationAsset(raw: unknown): raw is HumanoidAnimationsAsset {
+  if (!isObjectRecord(raw)) return false;
+  return (
+    raw.format === 'jdata-anim-v1' &&
+    typeof raw.id === 'string' &&
+    isObjectRecord(raw.clips)
   );
 }
 
@@ -399,7 +410,7 @@ export function parseSingleMapJson(text: string): CustomMapAsset {
 export function parseSingleLightbarJson(text: string): LightbarAssetDef {
   const parsed = JSON.parse(text) as unknown;
   if (!validateLightbarAsset(parsed)) {
-    throw new Error('JSON file is not a valid jdata-lightbar-v3 lightbar asset.');
+    throw new Error('JSON file is not a valid jdata-lightbar-v3/v4 lightbar asset.');
   }
   return parsed;
 }
@@ -868,6 +879,7 @@ export async function loadJsonAssetBundle(
 
   const lightbars: Record<string, LightbarAssetDef> = {};
   const vehicleDefs: Record<string, VehicleAssetDef> = {};
+  const animations: Record<string, HumanoidAnimClipDef> = {};
   const textures: Record<string, ProceduralTextureAsset> = {};
   const models: Record<string, ProceduralModelAsset> = {};
   const audio: Record<string, ProceduralAudioAsset> = {};
@@ -879,7 +891,7 @@ export async function loadJsonAssetBundle(
         const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
           const data = await fetchJsonStrict<unknown>(resolvedUrl);
-          if (!validateLightbarAsset(data)) throw new Error('Invalid jdata-lightbar-v3 format.');
+          if (!validateLightbarAsset(data)) throw new Error('Invalid jdata-lightbar-v3/v4 format.');
           lightbars[data.id || key] = data;
         } catch (err) {
           const issue: AssetIssue = {
@@ -899,12 +911,34 @@ export async function loadJsonAssetBundle(
         const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
         try {
           const data = await fetchJsonStrict<unknown>(resolvedUrl);
-          if (!validateVehicleAsset(data)) throw new Error('Invalid jdata-vehicle-v3 format.');
+          if (!validateVehicleAsset(data)) throw new Error('Invalid jdata-vehicle-v3/v4 format.');
           vehicleDefs[data.id || key] = data;
         } catch (err) {
           const issue: AssetIssue = {
             severity: 'error',
             category: 'vehicle',
+            id: key,
+            path: rawPath,
+            message: err instanceof Error ? err.message : String(err),
+          };
+          logAssetIssue(issue);
+          issues.push(issue);
+        }
+      }),
+    ),
+    Promise.all(
+      Object.entries(manifest.animations ?? {}).map(async ([key, rawPath]) => {
+        const resolvedUrl = resolvePackAssetUrl(effectiveUrl, rawPath);
+        try {
+          const data = await fetchJsonStrict<unknown>(resolvedUrl);
+          if (!validateAnimationAsset(data)) throw new Error('Invalid jdata-anim-v1 format.');
+          for (const [clipKey, clip] of Object.entries(data.clips)) {
+            animations[clip.id || clipKey] = clip;
+          }
+        } catch (err) {
+          const issue: AssetIssue = {
+            severity: 'error',
+            category: 'animation',
             id: key,
             path: rawPath,
             message: err instanceof Error ? err.message : String(err),
@@ -1087,6 +1121,7 @@ export async function loadJsonAssetBundle(
       materials,
       lightbars,
       vehicleDefs,
+      animations,
       textures,
       models,
       audio,
@@ -1371,6 +1406,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
 
   const lightbars: Record<string, LightbarAssetDef> = {};
   const vehicleDefs: Record<string, VehicleAssetDef> = {};
+  const animations: Record<string, HumanoidAnimClipDef> = {};
   const textures: Record<string, ProceduralTextureAsset> = {};
   const models: Record<string, ProceduralModelAsset> = {};
   const audio: Record<string, ProceduralAudioAsset> = {};
@@ -1411,6 +1447,29 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
           const issue: AssetIssue = {
             severity: 'error',
             category: 'vehicle',
+            id: key,
+            path,
+            message: err instanceof Error ? err.message : String(err),
+          };
+          logAssetIssue(issue);
+          issues.push(issue);
+        }
+      }),
+    ),
+    Promise.all(
+      Object.entries(manifest.animations ?? {}).map(async ([key, path]) => {
+        try {
+          const entry = findZipEntry(zip, manifestDir, path);
+          if (!entry) throw new Error('File not found in ZIP');
+          const parsed = JSON.parse(await entry.async('string')) as unknown;
+          if (!validateAnimationAsset(parsed)) throw new Error('Invalid animation JSON schema');
+          for (const [clipKey, clip] of Object.entries(parsed.clips)) {
+            animations[clip.id || clipKey] = clip;
+          }
+        } catch (err) {
+          const issue: AssetIssue = {
+            severity: 'error',
+            category: 'animation',
             id: key,
             path,
             message: err instanceof Error ? err.message : String(err),
@@ -1604,6 +1663,7 @@ export async function loadJsonAssetBundleFromZip(file: File): Promise<AssetLoadR
       materials,
       lightbars,
       vehicleDefs,
+      animations,
       textures,
       models,
       audio,
@@ -1733,6 +1793,7 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
   const hasMedia = mediaKeys.length > 0;
   const hasLightbars = Object.keys(assets.lightbars ?? {}).length > 0;
   const hasVehicles = Object.keys(assets.vehicleDefs ?? {}).length > 0;
+  const hasAnimations = Object.keys(assets.animations ?? {}).length > 0;
 
   const exportedManifest: AssetManifest = {
     formatVersion: '1.5.0',
@@ -1744,6 +1805,7 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
     ...(hasMaterials ? { materials: 'materials.json' } : {}),
     ...(hasLightbars ? { lightbars: {} } : {}),
     ...(hasVehicles ? { vehicles: {} } : {}),
+    ...(hasAnimations ? { animations: {} } : {}),
     textures: {},
     models: {},
     audio: {},
@@ -1771,7 +1833,7 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
     for (const [id, lb] of Object.entries(assets.lightbars)) {
       const rel = `lightbars/${id}.json`;
       exportedManifest.lightbars[id] = rel;
-      zip.file(rel, JSON.stringify({ ...lb, format: 'jdata-lightbar-v3' }, null, 2));
+      zip.file(rel, JSON.stringify({ ...lb, format: lb.format ?? 'jdata-lightbar-v4' }, null, 2));
     }
   }
 
@@ -1779,8 +1841,19 @@ export async function exportAssetBundleToZip(assets: LoadedJsonAssets): Promise<
     for (const [id, veh] of Object.entries(assets.vehicleDefs)) {
       const rel = `vehicles/${id}.json`;
       exportedManifest.vehicles[id] = rel;
-      zip.file(rel, JSON.stringify({ ...veh, format: 'jdata-vehicle-v3' }, null, 2));
+      zip.file(rel, JSON.stringify({ ...veh, format: veh.format ?? 'jdata-vehicle-v4' }, null, 2));
     }
+  }
+
+  if (hasAnimations && exportedManifest.animations && assets.animations) {
+    const animRel = 'animations/humanoid_anims.json';
+    exportedManifest.animations.humanoid_core = animRel;
+    const animAsset: HumanoidAnimationsAsset = {
+      format: 'jdata-anim-v1',
+      id: 'humanoid_core',
+      clips: assets.animations,
+    };
+    zip.file(animRel, JSON.stringify(animAsset, null, 2));
   }
 
   for (const [id, tex] of Object.entries(assets.textures)) {
@@ -2138,6 +2211,7 @@ export async function loadAssetBundleFromSmpk(
 
   const lightbars: Record<string, LightbarAssetDef> = {};
   const vehicleDefs: Record<string, VehicleAssetDef> = {};
+  const animations: Record<string, HumanoidAnimClipDef> = {};
   const textures: Record<string, ProceduralTextureAsset> = {};
   const models: Record<string, ProceduralModelAsset> = {};
   const audio: Record<string, ProceduralAudioAsset> = {};
@@ -2174,6 +2248,28 @@ export async function loadAssetBundleFromSmpk(
       const issue: AssetIssue = {
         severity: 'error',
         category: 'vehicle',
+        id: key,
+        path: rawPath,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      logAssetIssue(issue);
+      issues.push(issue);
+    }
+  }
+
+  for (const [key, rawPath] of Object.entries(manifest.animations ?? {})) {
+    try {
+      const entry = findSmpkEntry(unpacked.entries, rawPath);
+      if (!entry) throw new Error('File not found in SMPK');
+      const parsed = JSON.parse(decoder.decode(entry.bytes)) as unknown;
+      if (!validateAnimationAsset(parsed)) throw new Error('Invalid animation JSON schema');
+      for (const [clipKey, clip] of Object.entries(parsed.clips)) {
+        animations[clip.id || clipKey] = clip;
+      }
+    } catch (err) {
+      const issue: AssetIssue = {
+        severity: 'error',
+        category: 'animation',
         id: key,
         path: rawPath,
         message: err instanceof Error ? err.message : String(err),
@@ -2384,6 +2480,7 @@ export async function loadAssetBundleFromSmpk(
       materials,
       lightbars,
       vehicleDefs,
+      animations,
       textures,
       models,
       audio,
@@ -2426,6 +2523,7 @@ export async function exportAssetBundleToSmpk(assets: LoadedJsonAssets): Promise
   const hasMedia = mediaKeys.length > 0;
   const hasLightbars = Object.keys(assets.lightbars ?? {}).length > 0;
   const hasVehicles = Object.keys(assets.vehicleDefs ?? {}).length > 0;
+  const hasAnimations = Object.keys(assets.animations ?? {}).length > 0;
 
   const packManifest: AssetManifest = {
     formatVersion: assets.manifest.formatVersion || '1.5.0',
@@ -2438,6 +2536,7 @@ export async function exportAssetBundleToSmpk(assets: LoadedJsonAssets): Promise
     ...(hasMaterials ? { materials: 'config/materials.json' } : {}),
     ...(hasLightbars ? { lightbars: {} } : {}),
     ...(hasVehicles ? { vehicles: {} } : {}),
+    ...(hasAnimations ? { animations: {} } : {}),
     textures: {},
     models: {},
     audio: {},
@@ -2485,7 +2584,7 @@ export async function exportAssetBundleToSmpk(assets: LoadedJsonAssets): Promise
       smpkFiles.push({
         path: rel,
         kind: 'json',
-        bytes: encoder.encode(JSON.stringify({ ...lb, format: 'jdata-lightbar-v3' })),
+        bytes: encoder.encode(JSON.stringify({ ...lb, format: lb.format ?? 'jdata-lightbar-v4' })),
       });
     }
   }
@@ -2497,9 +2596,24 @@ export async function exportAssetBundleToSmpk(assets: LoadedJsonAssets): Promise
       smpkFiles.push({
         path: rel,
         kind: 'json',
-        bytes: encoder.encode(JSON.stringify({ ...veh, format: 'jdata-vehicle-v3' })),
+        bytes: encoder.encode(JSON.stringify({ ...veh, format: veh.format ?? 'jdata-vehicle-v4' })),
       });
     }
+  }
+
+  if (hasAnimations && packManifest.animations && assets.animations) {
+    const animRel = 'animations/humanoid_anims.json';
+    packManifest.animations.humanoid_core = animRel;
+    const animAsset: HumanoidAnimationsAsset = {
+      format: 'jdata-anim-v1',
+      id: 'humanoid_core',
+      clips: assets.animations,
+    };
+    smpkFiles.push({
+      path: animRel,
+      kind: 'json',
+      bytes: encoder.encode(JSON.stringify(animAsset)),
+    });
   }
 
   for (const [id, model] of Object.entries(assets.models)) {

@@ -480,6 +480,23 @@ export function validateAssetPackLive(assets: LoadedJsonAssets | null): Validati
         jumpTarget: vehId,
       });
     }
+    if (veh.role === 'police' && veh.seats && veh.seats.length > 0) {
+      const hasDriverSeat = veh.seats.some(
+        (s) => s.capabilities?.canDrive === true || s.role === 'driver',
+      );
+      if (!hasDriverSeat) {
+        issues.push({
+          id: `vehicle:${vehId}:no_driver_seat`,
+          severity: 'error',
+          category: 'vehicle',
+          assetId: vehId,
+          fieldPath: 'seats',
+          message: `Police vehicle "${vehId}" defines seats[] without a canDrive/driver seat.`,
+          jumpTab: 'prefabs',
+          jumpTarget: vehId,
+        });
+      }
+    }
   }
 
   // 8. Validate Map Buildings modelRef

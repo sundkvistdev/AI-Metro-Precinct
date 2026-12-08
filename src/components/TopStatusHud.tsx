@@ -73,6 +73,10 @@ export const TopStatusHud: React.FC<TopStatusHudProps> = ({
             >
               Calls {activeCallCount}
             </span>
+            <span aria-hidden="true" className="text-zinc-500">·</span>
+            <span className="font-mono-tabular whitespace-nowrap text-emerald-300">
+              Arrested {snapshot.arrestedCount}
+            </span>
             <button
               type="button"
               onClick={() => setInfoOpen((prev) => !prev)}
@@ -94,8 +98,12 @@ export const TopStatusHud: React.FC<TopStatusHudProps> = ({
 
           {/* Collapsible Simulation Info & Dispatch Popover */}
           {infoOpen && (
-            <div className="mt-1 ui-panel p-2.5 shadow-xl w-[min(420px,90vw)] space-y-2 text-xs">
-              <div className="grid grid-cols-3 gap-1.5 font-mono-tabular text-[11px]">
+            <div className="mt-1 ui-panel p-2.5 shadow-xl w-[min(440px,90vw)] space-y-2 text-xs">
+              <div className="grid grid-cols-4 gap-1.5 font-mono-tabular text-[11px]">
+                <div className="ui-subpanel px-2 py-1">
+                  <div className="text-[10px] text-zinc-400">Arrested</div>
+                  <div className="text-emerald-300 font-semibold">{snapshot.arrestedCount}</div>
+                </div>
                 <div className="ui-subpanel px-2 py-1">
                   <div className="text-[10px] text-zinc-400">Neutralized</div>
                   <div className="text-zinc-100 font-semibold">{snapshot.neutralizedCount}</div>
@@ -129,9 +137,13 @@ export const TopStatusHud: React.FC<TopStatusHudProps> = ({
                   <div className="text-zinc-100 font-semibold">{snapshot.pedestrianCount}</div>
                 </div>
                 <div className="ui-subpanel px-2 py-1">
-                  <div className="text-[10px] text-zinc-400">Debris / Wrecks</div>
+                  <div className="text-[10px] text-zinc-400">Debris</div>
+                  <div className="text-zinc-100 font-semibold">{snapshot.debrisCount}</div>
+                </div>
+                <div className="ui-subpanel px-2 py-1">
+                  <div className="text-[10px] text-zinc-400">Wrecks</div>
                   <div className="text-zinc-100 font-semibold">
-                    {snapshot.debrisCount} / {snapshot.persistentWreckCount + snapshot.persistentBodyCount}
+                    {snapshot.persistentWreckCount + snapshot.persistentBodyCount}
                   </div>
                 </div>
               </div>
@@ -191,14 +203,20 @@ export const TopStatusHud: React.FC<TopStatusHudProps> = ({
                             </span>
                           </span>
                           <span className="shrink-0 text-zinc-300">
-                            {crime.sightStatus === 'visual'
+                            <span className="text-amber-300">
+                              {'★'.repeat(Math.max(1, Math.min(5, crime.wantedLevel)))}
+                            </span>{' '}
+                            · {crime.suspectArsenal.toUpperCase()} ·{' '}
+                            {crime.custodyState !== 'free'
+                              ? crime.custodyState.replace('_', ' ').toUpperCase()
+                              : crime.sightStatus === 'visual'
                               ? 'VIS'
                               : crime.showQuestionMark
                               ? '? LOST'
                               : 'PRED'}{' '}
                             · {statusLabel} ·{' '}
                             {!crime.suspectAlive
-                              ? 'Down'
+                              ? 'Closed'
                               : crime.inVehiclePursuit
                               ? `Car ${crime.vehicleHp}%`
                               : `HP ${crime.suspectHp}%`}

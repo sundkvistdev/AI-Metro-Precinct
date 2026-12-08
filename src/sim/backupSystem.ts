@@ -35,7 +35,13 @@ export function getCrimeUnitCounts(
   let apcDeployed = false;
 
   for (const u of units) {
-    if (u.targetCrimeId !== crime.id || u.status === UnitStatus.Retreating) continue;
+    if (
+      u.targetCrimeId !== crime.id ||
+      u.status === UnitStatus.Retreating ||
+      (u.immobilized && (u.mounted || crime.inVehiclePursuit || u.activeGoal === 'IMMOBILIZED_HOLD'))
+    ) {
+      continue;
+    }
     if (u.isHeavyUnit) {
       heavyCount++;
       if (u.vehicleKind === 'van') vanDeployed = true;
@@ -63,6 +69,7 @@ export function getCrimeUnitCounts(
 
 function findStandbyUnit(
   units: PoliceUnit[],
+  officersById: Map<string, OfficerActor>,
   crime: ActiveCrime,
   allowHeavy: boolean,
   preferVehicleKind?: 'van' | 'apc',
@@ -75,7 +82,8 @@ function findStandbyUnit(
       (u.status === UnitStatus.AtStation ||
         (u.status === UnitStatus.Returning && (u.bayApproachTimer ?? 0) <= 0)) &&
       u.id !== crime.assignedUnitId &&
-      u.targetCrimeId !== crime.id,
+      u.targetCrimeId !== crime.id &&
+      resolveUnitOfficers(u, officersById).some((o) => o.hp > 0),
   );
   if (candidates.length === 0) return null;
 
@@ -198,7 +206,7 @@ export function evaluateCrimeBackupPolicy(
       counts.activeNailMats < policy.maxConcurrentNailMats &&
       crime.nailMatAttempts < policy.maxNailMatAttempts
     ) {
-      const spikeUnit = findStandbyUnit(units, crime, false);
+      const spikeUnit = findStandbyUnit(units, officersById, crime, false);
       if (
         spikeUnit &&
         assignUnitToNailMat(
@@ -248,7 +256,7 @@ export function evaluateCrimeBackupPolicy(
     crime.nailMatAttempts < policy.maxNailMatAttempts
   ) {
     const candidate =
-      findStandbyUnit(units, crime, false) ??
+      findStandbyUnit(units, officersById, crime, false) ??
       units.find(
         (u) =>
           !u.isHeavyUnit &&
@@ -310,7 +318,7 @@ export function evaluateCrimeBackupPolicy(
 
   if (triggerHeavy && counts.heavyCount < policy.maxHeavyUnits) {
     const preferKind = !counts.vanDeployed ? 'van' : 'apc';
-    const heavyUnit = findStandbyUnit(units, crime, true, preferKind);
+    const heavyUnit = findStandbyUnit(units, officersById, crime, true, preferKind);
     if (
       heavyUnit &&
       dispatchNearestUnit(
@@ -347,7 +355,7 @@ export function requestManualBackup(
 ): boolean {
   const primarySuspect = resolveCrimePrimaryAssailant(crime, assailantsById);
   if (!primarySuspect?.alive) return false;
-  const standbyReg = findStandbyUnit(units, crime, false);
+  const standbyReg = findStandbyUnit(units, officersById, crime, false);
   if (
     standbyReg &&
     dispatchNearestUnit(
@@ -369,7 +377,7 @@ export function requestManualBackup(
     return true;
   }
 
-  const standbyHeavy = findStandbyUnit(units, crime, true, 'van');
+  const standbyHeavy = findStandbyUnit(units, officersById, crime, true, 'van');
   if (
     standbyHeavy &&
     dispatchNearestUnit(
@@ -411,7 +419,7 @@ export function requestManualNailMat(
   if (!primarySuspect?.alive || !crime.inVehiclePursuit) return false;
 
   const candidate =
-    findStandbyUnit(units, crime, false) ??
+    findStandbyUnit(units, officersById, crime, false) ??
     units.find(
       (u) =>
         !u.isHeavyUnit &&
@@ -421,7 +429,7 @@ export function requestManualNailMat(
         !u.immobilized &&
         u.status === UnitStatus.Pursuing,
     ) ??
-    findStandbyUnit(units, crime, true, 'van') ??
+    findStandbyUnit(units, officersById, crime, true, 'van') ??
     units.find(
       (u) =>
         u.targetCrimeId === crime.id &&

@@ -1,5 +1,5 @@
 {
-  "format": "jdata-vehicle-v3",
+  "format": "jdata-vehicle-v4",
   "id": "police_van",
   "role": "police",
   "label": "Tactical Transport Van",
@@ -9,6 +9,53 @@
   "defaultLightbarId": "mini_beacon",
   "weaponKind": "rifle",
   "isHeavyUnit": true,
+  "lightbarMount": [0, 2.13, 0.42],
+  "seats": [
+    {
+      "slotIndex": 0,
+      "role": "driver",
+      "hingePartId": "door_hinge_fl",
+      "localOffset": [0.42, 0.84, 1.48],
+      "enterOffset": [1.62, 0, 1.48],
+      "exitOffset": [1.55, 0, 1.32],
+      "mountPoint": [1.62, 0, 1.48],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": true, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 1,
+      "role": "passenger",
+      "hingePartId": "door_hinge_fr",
+      "localOffset": [-0.42, 0.84, 1.48],
+      "enterOffset": [-1.62, 0, 1.48],
+      "exitOffset": [-1.55, 0, 1.32],
+      "mountPoint": [-1.62, 0, 1.48],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": true, "canOperateSiren": true, "allowOfficer": true, "allowPrisoner": false }
+    },
+    {
+      "slotIndex": 2,
+      "role": "prisoner",
+      "hingePartId": "door_hinge_rear_l",
+      "localOffset": [0.46, 0.82, -0.95],
+      "enterOffset": [0.55, 0, -2.95],
+      "exitOffset": [0.65, 0, -2.85],
+      "mountPoint": [0.55, 0, -2.95],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": true, "allowPrisoner": true }
+    },
+    {
+      "slotIndex": 3,
+      "role": "prisoner",
+      "hingePartId": "door_hinge_rear_r",
+      "localOffset": [-0.46, 0.82, -0.95],
+      "enterOffset": [-0.55, 0, -2.95],
+      "exitOffset": [-0.65, 0, -2.85],
+      "mountPoint": [-0.55, 0, -2.95],
+      "seatedPitch": -1.48,
+      "capabilities": { "canDrive": false, "canOperateLights": false, "canOperateSiren": false, "allowOfficer": true, "allowPrisoner": true }
+    }
+  ],
   "chassis": {
     "modelRef": "police_van",
     "wheelRadius": 0.38,

@@ -40,6 +40,7 @@ export interface LightbarRig {
   miniBeaconGroup: THREE.Group;
   visorStrobeGroup: THREE.Group;
   grilleStrobeGroup: THREE.Group;
+  advisorBarGroup: THREE.Group;
   customEmittersGroup: THREE.Group;
   customSignature: string;
   customEmitterMeshes: Array<{ mesh: THREE.Mesh; def: LightbarEmitterDef }>;
@@ -63,6 +64,8 @@ export interface LightbarRig {
   ledLeftPods: THREE.Mesh[];
   ledRightPods: THREE.Mesh[];
   ledCenterPods: THREE.Mesh[];
+  takedownMeshes: THREE.Mesh[];
+  alleyMeshes: THREE.Mesh[];
   halogenLeftBulb: THREE.Mesh;
   halogenRightBulb: THREE.Mesh;
   halogenCenterBulb: THREE.Mesh;
@@ -133,6 +136,44 @@ export interface HumanoidRig {
   head: THREE.Group;
   muzzleFlash: THREE.Mesh | null;
   threatRing: THREE.Mesh | null;
+  gunMeshes: THREE.Object3D[];
+  knifeMesh: THREE.Mesh | null;
+  batMesh: THREE.Mesh | null;
+  handcuffVisual: THREE.Group | null;
+}
+
+export function syncHumanoidArsenalVisuals(
+  rig: HumanoidRig,
+  arsenal: 'unarmed' | 'knife' | 'bat' | 'pistol' | 'rifle' = 'pistol',
+  custodyState = 'free',
+): void {
+  const cuffedOrDone =
+    custodyState === 'cuffed' ||
+    custodyState === 'in_cruiser' ||
+    custodyState === 'booked';
+  const showFirearm = !cuffedOrDone && (arsenal === 'pistol' || arsenal === 'rifle');
+  for (const gm of rig.gunMeshes) {
+    gm.visible = showFirearm;
+    if (gm.name === 'gun_barrel') {
+      if (arsenal === 'rifle') {
+        gm.scale.set(1.15, 1.55, 1.45);
+      } else {
+        gm.scale.set(1, 1, 1);
+      }
+    }
+  }
+  if (!showFirearm && rig.muzzleFlash) {
+    rig.muzzleFlash.visible = false;
+  }
+  if (rig.knifeMesh) {
+    rig.knifeMesh.visible = !cuffedOrDone && arsenal === 'knife';
+  }
+  if (rig.batMesh) {
+    rig.batMesh.visible = !cuffedOrDone && arsenal === 'bat';
+  }
+  if (rig.handcuffVisual) {
+    rig.handcuffVisual.visible = custodyState === 'cuffed' || custodyState === 'in_cruiser';
+  }
 }
 
 const liveryTexCache = new Map<string, THREE.CanvasTexture>();
@@ -472,6 +513,9 @@ export function createPoliceCruiser(
   onAssetIssue?: (issue: AssetIssue) => void,
 ): PoliceCruiserRig {
   const chassis = vehiclesConfig.chassis[vehicleKind] ?? vehiclesConfig.chassis['sedan'];
+  const vehDef = Object.values(assets.vehicleDefs ?? {}).find(
+    (v) => v.vehicleKind === vehicleKind || v.id === `police_${vehicleKind}`,
+  );
   const livery =
     vehiclesConfig.liveries[liveryId] ?? Object.values(vehiclesConfig.liveries)[0];
   const initialBaseColor =
@@ -598,7 +642,7 @@ export function createPoliceCruiser(
     metalness: 0.9,
   }));
 
-  const [lbX, lbY, lbZ] = chassis.lightbarPos;
+  const [lbX, lbY, lbZ] = vehDef?.lightbarMount ?? chassis.lightbarPos;
   const lbGroup = new THREE.Group();
   lbGroup.name = 'roof_lightbar';
   lbGroup.position.set(lbX, lbY, lbZ);
@@ -715,6 +759,40 @@ export function createPoliceCruiser(
     ledCenterPods.push(podC);
   }
 
+  const takedownGeo = getCachedGeo('box:0.11:0.052:0.045', () => new THREE.BoxGeometry(0.11, 0.052, 0.045));
+  const takedownMeshes: THREE.Mesh[] = [];
+  for (const offset of [0.14, -0.14]) {
+    const td = new THREE.Mesh(
+      takedownGeo,
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.1,
+        roughness: 0.2,
+      }),
+    );
+    td.position.set(offset, 0.105, 0.165);
+    lbGroup.add(td);
+    takedownMeshes.push(td);
+  }
+
+  const alleyGeo = getCachedGeo('box:0.045:0.055:0.14', () => new THREE.BoxGeometry(0.045, 0.055, 0.14));
+  const alleyMeshes: THREE.Mesh[] = [];
+  for (const offset of [0.745, -0.745]) {
+    const al = new THREE.Mesh(
+      alleyGeo,
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.08,
+        roughness: 0.2,
+      }),
+    );
+    al.position.set(offset, 0.105, 0);
+    lbGroup.add(al);
+    alleyMeshes.push(al);
+  }
+
   const halogenGeo = getCachedGeo('sph:0.058:12:10', () => new THREE.SphereGeometry(0.058, 12, 10));
   const halogenLeftBulb = new THREE.Mesh(
     halogenGeo,
@@ -760,7 +838,7 @@ export function createPoliceCruiser(
   const rotatorRight = buildRotator(standardShellGroup, -0.45);
   const rotatorCenter = buildRotator(standardShellGroup, 0);
 
-  // 4) Vector V-Pods + rear amber traffic advisor
+  // 4) Vector V-Pods + shared rear amber traffic advisor bar
   const vectorPodsGroup = new THREE.Group();
   vectorPodsGroup.name = 'lightbar_vector_pods';
   vectorPodsGroup.visible = false;
@@ -773,9 +851,7 @@ export function createPoliceCruiser(
   const vFrameR = new THREE.Mesh(vFrameGeo, trimMat);
   vFrameR.position.set(-0.35, 0.03, 0.04);
   vFrameR.rotation.y = 0.34;
-  const advisorHousing = new THREE.Mesh(getCachedGeo('box:1.36:0.07:0.1', () => new THREE.BoxGeometry(1.36, 0.07, 0.1)), trimMat);
-  advisorHousing.position.set(0, 0.05, -0.18);
-  vectorPodsGroup.add(vFrameL, vFrameR, advisorHousing);
+  vectorPodsGroup.add(vFrameL, vFrameR);
 
   const vectorPodConfigs: Array<{ x: number; z: number; color: number; emissive: number }> = [
     { x: 0.66, z: -0.06, color: 0xc8232c, emissive: 0xff2020 },
@@ -816,6 +892,13 @@ export function createPoliceCruiser(
     vectorPodBulbs.push(bulb);
   }
 
+  const advisorBarGroup = new THREE.Group();
+  advisorBarGroup.name = 'lightbar_rear_advisor';
+  lbGroup.add(advisorBarGroup);
+  const advisorHousing = new THREE.Mesh(getCachedGeo('box:1.36:0.06:0.08', () => new THREE.BoxGeometry(1.36, 0.06, 0.08)), trimMat);
+  advisorHousing.position.set(0, 0.055, -0.175);
+  advisorBarGroup.add(advisorHousing);
+
   const trafficAdvisorGeo = getCachedGeo('box:0.13:0.045:0.03', () => new THREE.BoxGeometry(0.13, 0.045, 0.03));
   const trafficAdvisorBulbs: THREE.Mesh[] = [];
   for (let i = 0; i < 7; i++) {
@@ -826,11 +909,11 @@ export function createPoliceCruiser(
       new THREE.MeshStandardMaterial({
         color: isEnd ? (i === 0 ? 0xef4444 : 0x3b82f6) : 0xf59e0b,
         emissive: isEnd ? (i === 0 ? 0xff2020 : 0x2070ff) : 0xf59e0b,
-        emissiveIntensity: 0.1,
+        emissiveIntensity: 0.08,
       }),
     );
-    bulb.position.set(ax, 0.055, -0.235);
-    vectorPodsGroup.add(bulb);
+    bulb.position.set(ax, 0.055, -0.22);
+    advisorBarGroup.add(bulb);
     trafficAdvisorBulbs.push(bulb);
   }
 
@@ -1054,6 +1137,50 @@ export function createPoliceCruiser(
     isLightbar: true,
   });
 
+  const mergedSeats: BuiltSeatRef[] = [...built.seats];
+  if (vehDef?.seats && vehDef.seats.length > 0) {
+    for (const sDef of vehDef.seats) {
+      const existingIdx = mergedSeats.findIndex(
+        (b) => b.spec.slotIndex === sDef.slotIndex || (b.spec.role === sDef.role && sDef.slotIndex < 2),
+      );
+      const offsetVec = new THREE.Vector3(...(sDef.localOffset ?? [0, 0.62, 0]));
+      if (existingIdx >= 0) {
+        const prev = mergedSeats[existingIdx];
+        mergedSeats[existingIdx] = {
+          ...prev,
+          localOffset: sDef.localOffset ? offsetVec : prev.localOffset,
+          spec: {
+            ...prev.spec,
+            ...sDef,
+            capabilities: sDef.capabilities ?? prev.spec.capabilities,
+          },
+        };
+      } else {
+        const anchor = new THREE.Object3D();
+        anchor.name = `veh_seat_${sDef.slotIndex}_${sDef.role}`;
+        anchor.position.copy(offsetVec);
+        bodyGroup.add(anchor);
+        mergedSeats.push({
+          id: anchor.name,
+          object: anchor,
+          localOffset: offsetVec,
+          spec: {
+            ...sDef,
+            slotIndex: sDef.slotIndex,
+            role: sDef.role,
+            hingePartId: sDef.hingePartId,
+            enterOffset: sDef.enterOffset ?? [sDef.slotIndex % 2 === 0 ? 1.5 : -1.5, 0, offsetVec.z],
+            exitOffset: sDef.exitOffset ?? [sDef.slotIndex % 2 === 0 ? 1.45 : -1.45, 0, offsetVec.z],
+            mountPoint: sDef.mountPoint ?? sDef.enterOffset,
+            seatedPitch: sDef.seatedPitch ?? -1.48,
+            capabilities: sDef.capabilities,
+          },
+        });
+      }
+    }
+    mergedSeats.sort((a, b) => a.spec.slotIndex - b.spec.slotIndex);
+  }
+
   return {
     root,
     bodyGroup,
@@ -1063,7 +1190,7 @@ export function createPoliceCruiser(
     clickableMesh,
     detachableParts,
     hinges: built.hinges,
-    seats: built.seats,
+    seats: mergedSeats,
     setBaseColor,
     lightbar: {
       group: lbGroup,
@@ -1072,6 +1199,7 @@ export function createPoliceCruiser(
       miniBeaconGroup,
       visorStrobeGroup,
       grilleStrobeGroup,
+      advisorBarGroup,
       customEmittersGroup,
       customSignature: '',
       customEmitterMeshes: [],
@@ -1087,6 +1215,8 @@ export function createPoliceCruiser(
       ledLeftPods,
       ledRightPods,
       ledCenterPods,
+      takedownMeshes,
+      alleyMeshes,
       halogenLeftBulb,
       halogenRightBulb,
       halogenCenterBulb,
@@ -1264,16 +1394,72 @@ export function createHumanoid(
   }
 
   const torso = (built.tags['torso']?.[0] as THREE.Group) ?? new THREE.Group();
+  const leftLeg = (built.tags['leftLeg']?.[0] as THREE.Group) ?? new THREE.Group();
+  const rightLeg = (built.tags['rightLeg']?.[0] as THREE.Group) ?? new THREE.Group();
+  const leftArm = (built.tags['leftArm']?.[0] as THREE.Group) ?? new THREE.Group();
+  const rightArm = (built.tags['rightArm']?.[0] as THREE.Group) ?? new THREE.Group();
+  const head = (built.tags['head']?.[0] as THREE.Group) ?? new THREE.Group();
+
+  const gunMeshes: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj.name === 'gun_barrel' || obj.name === 'gun_grip') {
+      gunMeshes.push(obj);
+    }
+  });
+
+  let knifeMesh: THREE.Mesh | null = null;
+  let batMesh: THREE.Mesh | null = null;
+  let handcuffVisual: THREE.Group | null = null;
+
+  if (role === 'suspect' || role === 'pedestrian') {
+    knifeMesh = new THREE.Mesh(
+      getCachedGeo('melee:knife', () => new THREE.BoxGeometry(0.025, 0.24, 0.045)),
+      getCachedMat('mat:knife_steel', () => new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.85, roughness: 0.24 })),
+    );
+    knifeMesh.position.set(0, -0.58, 0.08);
+    knifeMesh.rotation.x = Math.PI * 0.28;
+    knifeMesh.visible = false;
+    rightArm.add(knifeMesh);
+
+    batMesh = new THREE.Mesh(
+      getCachedGeo('melee:bat', () => new THREE.CylinderGeometry(0.032, 0.018, 0.62, 8)),
+      getCachedMat('mat:bat_wood', () => new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.68, metalness: 0.05 })),
+    );
+    batMesh.position.set(0, -0.68, 0.14);
+    batMesh.rotation.x = Math.PI * 0.34;
+    batMesh.visible = false;
+    rightArm.add(batMesh);
+
+    handcuffVisual = new THREE.Group();
+    const cuffGeo = getCachedGeo('cuff:ring', () => new THREE.TorusGeometry(0.055, 0.014, 6, 12));
+    const cuffMat = getCachedMat('mat:cuffs', () => new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.9, roughness: 0.22 }));
+    const cuffL = new THREE.Mesh(cuffGeo, cuffMat);
+    cuffL.position.set(0.075, 0.04, -0.19);
+    cuffL.rotation.x = Math.PI / 2;
+    const cuffR = new THREE.Mesh(cuffGeo, cuffMat);
+    cuffR.position.set(-0.075, 0.04, -0.19);
+    cuffR.rotation.x = Math.PI / 2;
+    const chain = new THREE.Mesh(getCachedGeo('cuff:chain', () => new THREE.BoxGeometry(0.14, 0.018, 0.018)), cuffMat);
+    chain.position.set(0, 0.04, -0.19);
+    handcuffVisual.add(cuffL, cuffR, chain);
+    handcuffVisual.visible = false;
+    torso.add(handcuffVisual);
+  }
+
   return {
     root,
     torso,
     torsoBaseY: torso.position.y,
-    leftLeg: (built.tags['leftLeg']?.[0] as THREE.Group) ?? new THREE.Group(),
-    rightLeg: (built.tags['rightLeg']?.[0] as THREE.Group) ?? new THREE.Group(),
-    leftArm: (built.tags['leftArm']?.[0] as THREE.Group) ?? new THREE.Group(),
-    rightArm: (built.tags['rightArm']?.[0] as THREE.Group) ?? new THREE.Group(),
-    head: (built.tags['head']?.[0] as THREE.Group) ?? new THREE.Group(),
+    leftLeg,
+    rightLeg,
+    leftArm,
+    rightArm,
+    head,
     muzzleFlash: (built.tags['muzzleFlash']?.[0] as THREE.Mesh) ?? null,
     threatRing,
+    gunMeshes,
+    knifeMesh,
+    batMesh,
+    handcuffVisual,
   };
 }

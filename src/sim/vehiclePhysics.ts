@@ -98,6 +98,8 @@ export function stepVehicleDynamics(
   const rearAxleDist = cmd.rearAxleDist ?? wheelbase * 0.48;
   const mass = Math.max(0.75, cmd.mass || 1.25);
   const massScale = THREE.MathUtils.clamp(mass / 1.35, 0.72, 2.25);
+  const safeTargetSpeed = Number.isFinite(cmd.targetSpeed) ? cmd.targetSpeed : 0;
+  const safeDesiredYaw = Number.isFinite(cmd.desiredYaw) ? cmd.desiredYaw : yawRef.yaw;
 
   const fx = Math.sin(yawRef.yaw);
   const fz = Math.cos(yawRef.yaw);
@@ -109,8 +111,8 @@ export function stepVehicleDynamics(
   // Convert center lateral velocity into rear-axle lateral slip velocity so turning pivots from front steer around rear axle
   let vRearLat = vCenterLatPre - rearAxleDist * dyn.omega;
 
-  const isReverseCmd = cmd.targetSpeed < -0.05;
-  const speedErr = cmd.targetSpeed - vForward;
+  const isReverseCmd = safeTargetSpeed < -0.05;
+  const speedErr = safeTargetSpeed - vForward;
   const effMaxAccel = cmd.maxAccel / Math.pow(massScale, 0.34);
   const effMaxBrake = cmd.maxBrake / Math.pow(massScale, 0.22);
 
@@ -123,24 +125,24 @@ export function stepVehicleDynamics(
     }
   } else {
     if (speedErr > 0.12) {
-      longAccel = Math.min(effMaxAccel, speedErr * (2.0 / Math.pow(massScale, 0.15)));
+      longAccel = Math.min(effMaxAccel, speedErr * (2.15 / Math.pow(massScale, 0.15)));
     } else if (speedErr < -0.12) {
-      longAccel = Math.max(-effMaxBrake, speedErr * 2.65);
+      longAccel = Math.max(-effMaxBrake, speedErr * 2.85);
     }
   }
 
   const aeroRollDrag = vForward * (0.16 + 0.035 * massScale);
   vForward += (longAccel - aeroRollDrag) * safeDt;
-  if (Math.abs(cmd.targetSpeed) <= 0.05 && Math.abs(vForward) < 0.22) {
+  if (Math.abs(safeTargetSpeed) <= 0.05 && Math.abs(vForward) < 0.22) {
     vForward = 0;
   }
 
-  // Smooth rapid AI heading steps so front wheels & steering rack do not snap-jitter
+  // Lightly filter sub-frame heading jitter without introducing multi-stage phase lag into corners
   if (dyn.filteredDesiredYaw === null || Math.abs(vForward) < 0.25) {
-    dyn.filteredDesiredYaw = cmd.desiredYaw;
+    dyn.filteredDesiredYaw = safeDesiredYaw;
   } else {
-    const yawStepErr = normalizeAngle(cmd.desiredYaw - dyn.filteredDesiredYaw);
-    const yawFilterRate = 10.5 / Math.pow(massScale, 0.25);
+    const yawStepErr = normalizeAngle(safeDesiredYaw - dyn.filteredDesiredYaw);
+    const yawFilterRate = 24.0 / Math.pow(massScale, 0.22);
     const alpha = 1 - Math.exp(-yawFilterRate * safeDt);
     dyn.filteredDesiredYaw = normalizeAngle(dyn.filteredDesiredYaw + yawStepErr * alpha);
   }
@@ -160,8 +162,8 @@ export function stepVehicleDynamics(
         ? 1
         : -1;
     // In reverse (v < 0), positive yaw change (+omega) requires negative front steer angle
-    targetSteerAngle = -turnDir * 0.46;
-    const steerRackRate = 7.4 / Math.sqrt(massScale);
+    targetSteerAngle = -turnDir * 0.48;
+    const steerRackRate = 10.5 / Math.sqrt(massScale);
     dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, steerRackRate, safeDt);
     const revSpeedEff =
       vForward < -0.18
@@ -169,7 +171,7 @@ export function stepVehicleDynamics(
         : isReverseCmd
         ? -1.2
         : vForward;
-    const revMaxRate = Math.min(1.5, cmd.maxSteerRate * 0.68);
+    const revMaxRate = Math.min(1.65, cmd.maxSteerRate * 0.72);
     targetOmega = THREE.MathUtils.clamp(
       (revSpeedEff * Math.tan(dyn.steerAngle)) / wheelbase,
       -revMaxRate,
@@ -177,49 +179,49 @@ export function stepVehicleDynamics(
     );
   } else {
     const maxLatAccel =
-      THREE.MathUtils.lerp(6.8, 12.2, THREE.MathUtils.clamp(cmd.lateralGrip / 6.5, 0, 1)) /
+      THREE.MathUtils.lerp(7.4, 13.0, THREE.MathUtils.clamp(cmd.lateralGrip / 6.5, 0, 1)) /
       Math.pow(massScale, 0.18);
     // Max physically stable Ackermann steer angle at current speed
     const maxAckermannRatio = THREE.MathUtils.clamp(
-      (maxLatAccel * wheelbase) / Math.max(4.5, absSpeed * absSpeed),
-      0.17,
-      0.62,
+      (maxLatAccel * wheelbase) / Math.max(4.0, absSpeed * absSpeed),
+      0.19,
+      0.64,
     );
     const maxSteerAtSpeed = Math.min(
-      THREE.MathUtils.lerp(0.56, 0.24, speedRatio),
+      THREE.MathUtils.lerp(0.58, 0.25, speedRatio),
       Math.atan(maxAckermannRatio),
     );
-    const steerGain = THREE.MathUtils.lerp(0.92, 0.58, speedRatio);
+    const steerGain = THREE.MathUtils.lerp(1.18, 0.78, speedRatio);
     targetSteerAngle = THREE.MathUtils.clamp(
       yawDiff * steerGain,
       -maxSteerAtSpeed,
       maxSteerAtSpeed,
     );
 
-    const steerRackRate = 5.8 / Math.sqrt(massScale);
+    const steerRackRate = 9.4 / Math.sqrt(massScale);
     dyn.steerAngle = THREE.MathUtils.damp(dyn.steerAngle, targetSteerAngle, steerRackRate, safeDt);
 
-    if (absSpeed > 0.14 || Math.abs(cmd.targetSpeed) > 0.25) {
+    if (absSpeed > 0.14 || Math.abs(safeTargetSpeed) > 0.25) {
       const steerSpeed = Math.max(
         absSpeed,
-        Math.abs(cmd.targetSpeed) > 0.25 ? Math.min(1.65, absSpeed * 1.45 + 0.35) : 0,
+        Math.abs(safeTargetSpeed) > 0.25 ? Math.min(1.85, absSpeed * 1.45 + 0.45) : 0,
       );
       const rawOmega = (steerSpeed * Math.tan(dyn.steerAngle)) / wheelbase;
-      const physicsYawCap = maxLatAccel / Math.max(4.2, absSpeed);
+      const physicsYawCap = maxLatAccel / Math.max(3.6, absSpeed);
       const effSteerCap = Math.min(cmd.maxSteerRate, physicsYawCap);
       targetOmega = THREE.MathUtils.clamp(rawOmega, -effSteerCap, effSteerCap);
     }
   }
 
-  const yawInertiaRate = 8.4 / Math.pow(massScale, 0.42);
+  const yawInertiaRate = 13.5 / Math.pow(massScale, 0.35);
   dyn.omega = THREE.MathUtils.damp(dyn.omega, targetOmega, yawInertiaRate, safeDt);
   yawRef.yaw = normalizeAngle(yawRef.yaw + dyn.omega * safeDt);
 
-  const rearGrip = (cmd.lateralGrip + 1.2) / Math.pow(massScale, 0.16);
+  const rearGrip = (cmd.lateralGrip + 1.5) / Math.pow(massScale, 0.16);
   vRearLat *= Math.exp(-rearGrip * safeDt);
 
   // If virtually stationary with no drive demand, settle angular drift to rest
-  if (absSpeed < 0.06 && Math.abs(cmd.targetSpeed) < 0.08 && Math.abs(vRearLat) < 0.06) {
+  if (absSpeed < 0.06 && Math.abs(safeTargetSpeed) < 0.08 && Math.abs(vRearLat) < 0.06) {
     dyn.omega = 0;
     vRearLat = 0;
   }

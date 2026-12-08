@@ -6,6 +6,7 @@ import { playBoundAudioEvent } from './eventBindings';
 import { resetOfficerPose } from './policeUnitSystem';
 import {
   getSurfaceHeight,
+  pruneBacktrackSpikes,
   pruneLeadingWaypoints,
   TownRoadGraph,
 } from './roadGraph';
@@ -389,6 +390,8 @@ export function assignUnitToNailMat(
     deployProgress: 0,
     armedTimer: 22.0,
     recheckTimer: 1.1,
+    enRouteElapsed: 0,
+    targetNodeId: spot.targetNodeId,
     triggeredBySuspect: false,
     group: visuals.group,
     stripPivot: visuals.stripPivot,
@@ -442,35 +445,54 @@ function routeUnitToInterceptSpot(
   const wps: THREE.Vector3[] = [];
 
   if (bay && unit.pos.x < apronThresholdX) {
-    const headingSouth = spot.roadCenter.z >= bay.parkPos[2];
+    const roadStartPos = new THREE.Vector3(exitRoadX, roadGraph.roadSurfaceY, bay.parkPos[2]);
+    const opt = roadGraph.findOptimalNodePath(
+      exitRoadX,
+      bay.parkPos[2],
+      Math.PI * 0.5,
+      spot.targetNodeId,
+      staticBvh,
+      roadGraph.roadSurfaceY,
+      spot.stagingPos,
+    );
+    const roadWps = roadGraph.buildLaneWaypoints(
+      opt.nodePath,
+      spot.stagingPos,
+      true,
+      0,
+      roadStartPos,
+    );
+    const firstRoadWp = roadWps[0];
+    const headingSouth = firstRoadWp ? firstRoadWp.z >= bay.parkPos[2] : spot.roadCenter.z >= bay.parkPos[2];
     const laneExitX = exitRoadX + (headingSouth ? -laneOffset : laneOffset);
     wps.push(new THREE.Vector3(apronExitX, surface.surfaceHeights.apron, bay.parkPos[2]));
-    wps.push(new THREE.Vector3(laneExitX, roadGraph.roadSurfaceY, bay.parkPos[2]));
-    let startNodeId = primary;
-    if (primaryNode && secondaryNode) {
-      if (headingSouth) {
-        startNodeId = secondaryNode.z >= primaryNode.z ? secondaryNode.id : primaryNode.id;
-      } else {
-        startNodeId = primaryNode.z <= secondaryNode.z ? primaryNode.id : secondaryNode.id;
-      }
-    }
-    const nodePath = roadGraph.findNodePath(startNodeId, spot.targetNodeId);
-    const roadWps = roadGraph.buildLaneWaypoints(nodePath, spot.stagingPos, true);
+    const laneExitWp = new THREE.Vector3(laneExitX, roadGraph.roadSurfaceY, bay.parkPos[2]);
+    wps.push(laneExitWp);
     for (const wp of roadWps) {
+      if (wp.distanceToSquared(laneExitWp) < 3.5 * 3.5) continue;
       if (Math.abs(wp.x - exitRoadX) < 6) {
         if (headingSouth && wp.z < bay.parkPos[2] - 2) continue;
         if (!headingSouth && wp.z > bay.parkPos[2] + 2) continue;
       }
       wps.push(wp);
     }
+    pruneBacktrackSpikes(wps, staticBvh);
   } else {
-    const entry = roadGraph.findNearestRoadEntryPoint(unit.pos.x, unit.pos.z, staticBvh);
-    if (unit.pos.distanceToSquared(entry.point) > 9) {
-      wps.push(entry.point);
+    const opt = roadGraph.findOptimalNodePath(
+      unit.pos.x,
+      unit.pos.z,
+      unit.yaw,
+      spot.targetNodeId,
+      staticBvh,
+      unit.pos.y,
+      spot.stagingPos,
+    );
+    if (unit.pos.distanceToSquared(opt.entry.point) > 7.5 * 7.5) {
+      wps.push(opt.entry.point);
     }
-    const nodePath = roadGraph.findNodePath(entry.nearestNode.id, spot.targetNodeId);
-    wps.push(...roadGraph.buildLaneWaypoints(nodePath, spot.stagingPos, true));
+    wps.push(...roadGraph.buildLaneWaypoints(opt.nodePath, spot.stagingPos, true, 0, unit.pos));
     pruneLeadingWaypoints(unit.pos, unit.yaw, wps, staticBvh);
+    pruneBacktrackSpikes(wps, staticBvh);
   }
   unit.waypoints = wps;
   unit.waypointIndex = 0;
@@ -480,20 +502,31 @@ function startNailMatRecovery(
   mat: NailMatActor,
   unit: PoliceUnit | undefined,
   officersById: Map<string, OfficerActor>,
+  crime?: ActiveCrime,
 ): void {
   mat.phase = 'recovering';
   if (unit) {
     unit.pursuitRole = 'direct';
+    unit.freeRoam = false;
+    unit.sceneSecureTimer = 0;
+    unit.patrolPauseTimer = 0;
+    unit.dismountCooldown = 0;
     if (!unit.mounted && unit.status === UnitStatus.DeployingSpikes) {
       unit.holdTimer = 0;
       unit.mountTimer = 0;
       for (const o of resolveUnitOfficers(unit, officersById)) {
+        if (o.hp <= 0) continue;
         o.mountPhase = 'walk';
         o.boardTimer = 0;
+        o.walkBoardTimer = 0;
       }
       unit.status = UnitStatus.Mounting;
     } else if (unit.status === UnitStatus.DeployingSpikes) {
-      unit.status = unit.targetCrimeId ? UnitStatus.Pursuing : UnitStatus.Returning;
+      unit.status = unit.targetCrimeId
+        ? crime?.inVehiclePursuit
+          ? UnitStatus.Pursuing
+          : UnitStatus.Responding
+        : UnitStatus.Returning;
       unit.repathTimer = 0;
     }
   }
@@ -551,12 +584,23 @@ export function updateNailMats(
     const beaconMat = mat.warningBeacon.material as THREE.MeshBasicMaterial;
     beaconMat.color.setHex(beaconBlink ? 0xfbbf24 : 0x78350f);
 
+    const primaryApron = roadGraph.stationZones[0];
+    const apronThresholdX = primaryApron
+      ? primaryApron.cx + primaryApron.width * 0.5 + 1
+      : config.world.apronBounds.maxX + 1;
+
     if (
       !unit ||
       unit.immobilized ||
       unit.status === UnitStatus.Retreating ||
       unit.status === UnitStatus.AtStation
     ) {
+      if (unit) {
+        unit.pursuitRole = 'direct';
+        if (unit.status === UnitStatus.DeployingSpikes) {
+          unit.status = unit.mounted ? UnitStatus.Returning : UnitStatus.Mounting;
+        }
+      }
       hierarchy.removeEntity(mat.group);
       disposeNailMatObject(mat.group);
       nailMats.splice(i, 1);
@@ -564,13 +608,21 @@ export function updateNailMats(
     }
 
     if (mat.phase === 'en_route') {
-      if (!crime || !suspectAlive || !crime.inVehiclePursuit) {
+      mat.enRouteElapsed = (mat.enRouteElapsed ?? 0) + dt;
+      if (!crime || !suspectAlive || !crime.inVehiclePursuit || mat.enRouteElapsed > 16.5) {
         hierarchy.removeEntity(mat.group);
         disposeNailMatObject(mat.group);
         nailMats.splice(i, 1);
         unit.pursuitRole = 'direct';
         if (unit.status === UnitStatus.DeployingSpikes) {
-          unit.status = crime && suspectAlive ? UnitStatus.Responding : UnitStatus.Returning;
+          unit.status =
+            crime && suspectAlive
+              ? crime.inVehiclePursuit
+                ? UnitStatus.Pursuing
+                : UnitStatus.Responding
+              : UnitStatus.Returning;
+          unit.waypoints = [];
+          unit.waypointIndex = 0;
           unit.repathTimer = 0;
         }
         continue;
@@ -580,7 +632,13 @@ export function updateNailMats(
         mat.stagingPos.x - unit.pos.x,
         mat.stagingPos.z - unit.pos.z,
       );
-      if (distToStage < 4.8 || unit.waypointIndex >= unit.waypoints.length) {
+      const canDeployHere =
+        unit.pos.x > apronThresholdX &&
+        (distToStage < 5.2 ||
+          (distToStage < 10.5 &&
+            unit.waypointIndex >= unit.waypoints.length &&
+            Math.abs(unit.speed) < 2.2));
+      if (canDeployHere) {
         unit.speed = 0;
         unit.dyn.vx = 0;
         unit.dyn.vz = 0;
@@ -591,8 +649,8 @@ export function updateNailMats(
 
         const off =
           officersById.get(mat.officerId) ?? resolveUnitOfficers(unit, officersById)[0];
-        if (!off) {
-          startNailMatRecovery(mat, unit, officersById);
+        if (!off || off.hp <= 0) {
+          startNailMatRecovery(mat, unit, officersById, crime);
           continue;
         }
         if (off.occupiedSeatIndex !== null && unit.seats[off.occupiedSeatIndex]) {
@@ -602,6 +660,7 @@ export function updateNailMats(
         off.occupiedUnitId = null;
         off.occupiedSeatIndex = null;
         off.boardingState = 'dismounted';
+        off.walkBoardTimer = 0;
 
         const curbX = mat.roadCenter.x + mat.perpX * (mat.curbSideSign * (mat.halfSpan + 0.55));
         const curbZ = mat.roadCenter.z + mat.perpZ * (mat.curbSideSign * (mat.halfSpan + 0.55));
@@ -624,6 +683,29 @@ export function updateNailMats(
         mat.group.visible = true;
         mat.stripPivot.scale.set(0.06, 1, 1);
         continue;
+      }
+
+      if (unit.waypointIndex >= unit.waypoints.length && distToStage >= 5.2) {
+        const nodeId = mat.targetNodeId ?? roadGraph.findNearestNode(mat.roadCenter.x, mat.roadCenter.z).id;
+        routeUnitToInterceptSpot(
+          unit,
+          {
+            roadCenter: mat.roadCenter,
+            roadDirX: mat.roadDirX,
+            roadDirZ: mat.roadDirZ,
+            perpX: mat.perpX,
+            perpZ: mat.perpZ,
+            stagingPos: mat.stagingPos,
+            stagingYaw: mat.stagingYaw,
+            curbSideSign: mat.curbSideSign,
+            targetNodeId: nodeId,
+            score: 0,
+          },
+          roadGraph,
+          config,
+          staticBvh,
+          map,
+        );
       }
 
       mat.recheckTimer -= dt;
@@ -670,6 +752,7 @@ export function updateNailMats(
             mat.stagingPos.copy(better.stagingPos);
             mat.stagingYaw = better.stagingYaw;
             mat.curbSideSign = better.curbSideSign;
+            mat.targetNodeId = better.targetNodeId;
             mat.group = visuals.group;
             mat.stripPivot = visuals.stripPivot;
             mat.warningBeacon = visuals.warningBeacon;
@@ -690,7 +773,7 @@ export function updateNailMats(
     const off =
       officersById.get(mat.officerId) ?? resolveUnitOfficers(unit, officersById)[0];
     if (!off) {
-      startNailMatRecovery(mat, unit, officersById);
+      startNailMatRecovery(mat, unit, officersById, crime);
       continue;
     }
 
@@ -715,13 +798,13 @@ export function updateNailMats(
           );
           vfx.spawnBloodImpact(off.pos.x, off.pos.y + 1.0, off.pos.z, hitDirX, hitDirZ, 0.85, true);
           off.hp = Math.max(15, off.hp - 36);
-          startNailMatRecovery(mat, unit, officersById);
+          startNailMatRecovery(mat, unit, officersById, crime);
           continue;
         }
       }
 
       if (!crime || !suspectAlive || !crime.inVehiclePursuit || off.hp <= 0 || off.ragdoll.active) {
-        startNailMatRecovery(mat, unit, officersById);
+        startNailMatRecovery(mat, unit, officersById, crime);
         continue;
       }
 
@@ -742,7 +825,7 @@ export function updateNailMats(
       if (mat.deployProgress >= 0.72) {
         const hit = checkSuspectOverNailMat(mat, crime, config, vfx, audio, rng);
         if (hit) {
-          startNailMatRecovery(mat, unit, officersById);
+          startNailMatRecovery(mat, unit, officersById, crime);
           continue;
         }
       }
@@ -764,7 +847,7 @@ export function updateNailMats(
       mat.armedTimer -= dt;
 
       if (!crime || !suspectAlive || !crime.inVehiclePursuit || mat.armedTimer <= 0 || off.hp <= 0) {
-        startNailMatRecovery(mat, unit, officersById);
+        startNailMatRecovery(mat, unit, officersById, crime);
         continue;
       }
 
@@ -798,7 +881,7 @@ export function updateNailMats(
 
       if (!friendlyPassing) {
         if (checkSuspectOverNailMat(mat, crime, config, vfx, audio, rng)) {
-          startNailMatRecovery(mat, unit, officersById);
+          startNailMatRecovery(mat, unit, officersById, crime);
           continue;
         }
 
@@ -816,7 +899,7 @@ export function updateNailMats(
           }
         }
         if (civHit) {
-          startNailMatRecovery(mat, unit, officersById);
+          startNailMatRecovery(mat, unit, officersById, crime);
           continue;
         }
       }
