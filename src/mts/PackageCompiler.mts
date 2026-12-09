@@ -11,10 +11,10 @@ import type {
 	ProceduralTextureAsset,
 	VehicleAssetDef,
 } from "../assets/assetTypes.ts";
-import AudioCompiler from "./AudioCompiler.mts";
-import BinaryModelCodec from "./BinaryModelCodec.mts";
-import SmpkCodec, { type SmpkInputFile } from "./SmpkCodec.mts";
-import TextureCompiler from "./TextureCompiler.mts";
+import { AudioCompiler } from "./AudioCompiler.mts";
+import { BinaryModelCodec } from "./BinaryModelCodec.mts";
+import { SmpkCodec, type SmpkInputFile } from "./SmpkCodec.mts";
+import { TextureCompiler } from "./TextureCompiler.mts";
 
 function resolvePublicAssetPath(publicDir: string, webPath: string): string {
 	const cleaned = webPath.startsWith("/") ? webPath.slice(1) : webPath;
@@ -389,5 +389,3 @@ export class PackageCompiler {
 		};
 	}
 }
-
-export default PackageCompiler;

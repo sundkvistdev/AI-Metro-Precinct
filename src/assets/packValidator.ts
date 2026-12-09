@@ -1,5 +1,5 @@
-import { DevAssetTab } from "../sim/types";
-import { LoadedJsonAssets, ModelPartDef } from "./assetTypes";
+import type { DevAssetTab } from "../sim/types";
+import type { LoadedJsonAssets, ModelPartDef } from "./assetTypes";
 
 export type ValidationSeverity = "fatal" | "error" | "warning";
 

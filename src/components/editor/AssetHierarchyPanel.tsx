@@ -12,7 +12,8 @@ import {
 	Trash2,
 	Volume2,
 } from "lucide-react";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface AssetHierarchyPanelProps {
 	controller: DevEditorController | null;

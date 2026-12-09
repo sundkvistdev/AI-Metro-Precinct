@@ -53,13 +53,13 @@
 		"light_cookie_rotator": "textures/light_cookie_rotator.png",
 		"roughness_asphalt": "textures/roughness_asphalt.png",
 		"roughness_concrete": "textures/roughness_concrete.png",
-		"facade_glass_tower": "textures/facade_glass_tower.webp",
+		"facade_glass_tower": "textures/facade_glass_tower.png",
 		"facade_hospital": "textures/facade_hospital.png",
 		"hospital_sign": "textures/hospital_sign.png",
-		"facade_warehouse": "textures/facade_warehouse.webp",
-		"facade_civic": "textures/facade_civic.webp",
-		"facade_townhouse": "textures/facade_townhouse.webp",
-		"asphalt_highway": "textures/asphalt_highway.webp"
+		"facade_warehouse": "textures/facade_warehouse.png",
+		"facade_civic": "textures/facade_civic.png",
+		"facade_townhouse": "textures/facade_townhouse.png",
+		"asphalt_highway": "textures/asphalt_highway.png"
 	},
 	"models": {
 		"police_cruiser": "models/police_cruiser.bobj",
@@ -319,13 +319,13 @@
 				"byteSize": 16624
 			},
 			"facade_glass_tower": {
-				"url": "textures/facade_glass_tower.webp",
-				"format": "webp",
+				"url": "textures/facade_glass_tower.png",
+				"format": "png",
 				"width": 512,
 				"height": 512,
 				"colorSpace": "srgb",
 				"anisotropy": 8,
-				"byteSize": 826
+				"byteSize": 5827
 			},
 			"facade_hospital": {
 				"url": "textures/facade_hospital.png",
@@ -346,35 +346,35 @@
 				"byteSize": 1497
 			},
 			"facade_warehouse": {
-				"url": "textures/facade_warehouse.webp",
-				"format": "webp",
+				"url": "textures/facade_warehouse.png",
+				"format": "png",
 				"width": 512,
 				"height": 512,
 				"colorSpace": "srgb",
 				"anisotropy": 8,
-				"byteSize": 15002
+				"byteSize": 24515
 			},
 			"facade_civic": {
-				"url": "textures/facade_civic.webp",
-				"format": "webp",
+				"url": "textures/facade_civic.png",
+				"format": "png",
 				"width": 512,
 				"height": 512,
 				"colorSpace": "srgb",
 				"anisotropy": 8,
-				"byteSize": 380
+				"byteSize": 2564
 			},
 			"facade_townhouse": {
-				"url": "textures/facade_townhouse.webp",
-				"format": "webp",
+				"url": "textures/facade_townhouse.png",
+				"format": "png",
 				"width": 512,
 				"height": 512,
 				"colorSpace": "srgb",
 				"anisotropy": 8,
-				"byteSize": 10084
+				"byteSize": 18871
 			},
 			"asphalt_highway": {
-				"url": "textures/asphalt_highway.webp",
-				"format": "webp",
+				"url": "textures/asphalt_highway.png",
+				"format": "png",
 				"width": 512,
 				"height": 512,
 				"colorSpace": "srgb",
@@ -383,7 +383,7 @@
 					6
 				],
 				"anisotropy": 8,
-				"byteSize": 24806
+				"byteSize": 39247
 			}
 		},
 		"audio": {

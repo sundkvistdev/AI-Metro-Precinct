@@ -21,8 +21,7 @@ import {
 	Siren,
 	Volume2,
 } from "lucide-react";
-import { DevEditorController, DevEditorState } from "../sim/devEditorController";
-import { DevAssetTab, WorldEntityKind } from "../sim/types";
+import type { DevAssetTab, WorldEntityKind } from "../sim/types";
 import { AssetHierarchyPanel } from "./editor/AssetHierarchyPanel";
 import { AudioEditorTab } from "./editor/AudioEditorTab";
 import { LightbarEditorTab } from "./editor/LightbarEditorTab";
@@ -32,6 +31,8 @@ import { ModelEditorTab } from "./editor/ModelEditorTab";
 import { TemplatesTab } from "./editor/TemplatesTab";
 import { TextureEditorTab } from "./editor/TextureEditorTab";
 import { WorldInstanceEditorTab } from "./editor/WorldInstanceEditorTab";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface DevToolsPaneProps {
 	controller: DevEditorController | null;

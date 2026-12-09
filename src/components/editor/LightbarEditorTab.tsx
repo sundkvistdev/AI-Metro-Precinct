@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Plus, Save, Siren, Trash2 } from "lucide-react";
-import {
+import type {
 	LightbarAssetDef,
 	LightbarEmitterDef,
 	LightbarEmitterGroup,
@@ -8,7 +8,8 @@ import {
 	LightbarHardwareStyle,
 	LightbarPatternType,
 } from "../../assets/assetTypes";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface LightbarEditorTabProps {
 	controller: DevEditorController | null;

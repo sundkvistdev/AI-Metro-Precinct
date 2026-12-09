@@ -1,5 +1,5 @@
 import path from "node:path";
-import PackageCompiler from "./PackageCompiler.mts";
+import { PackageCompiler } from "./PackageCompiler.mts";
 
 async function main(args: string[]): Promise<void> {
 	const projectRoot = process.cwd();

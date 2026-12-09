@@ -1,4 +1,4 @@
-import { AssetIssue } from "../assets/assetTypes";
+import type { AssetIssue } from "../assets/assetTypes";
 
 export enum LightbarMode {
 	LED = "LED",

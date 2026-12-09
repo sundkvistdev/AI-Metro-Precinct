@@ -312,5 +312,3 @@ export class AudioCompiler {
 		};
 	}
 }
-
-export default AudioCompiler;

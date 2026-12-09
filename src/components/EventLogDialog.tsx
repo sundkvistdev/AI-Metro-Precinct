@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Trash2 } from "lucide-react";
-import { SimEventCategory, SimEventEntry, simEventLog, SimEventSeverity } from "../assets/simEventLog";
+import type { SimEventCategory, SimEventEntry, SimEventSeverity } from "../assets/simEventLog";
+import { simEventLog } from "../assets/simEventLog";
 import { DraggableResizableWindow } from "./DraggableResizableWindow";
 
 export interface EventLogDialogProps {

@@ -12,9 +12,12 @@ import {
 	Volume2,
 	VolumeX,
 } from "lucide-react";
-import { formatKeyCode, useKeybinds } from "../sim/keybinds";
-import { CameraMode, SimSnapshot } from "../sim/types";
+import type { SimSnapshot } from "../sim/types";
+import { CameraMode } from "../sim/types";
 import { HudEditableFrame } from "./HudEditableFrame";
+import { KeybindUtils } from "@/src/sim/keybind/KeybindUtils.ts";
+import useKeybinds = KeybindUtils.useKeybinds;
+import formatKeyCode = KeybindUtils.formatKeyCode;
 
 export interface BottomControlBarProps {
 	snapshot: SimSnapshot;

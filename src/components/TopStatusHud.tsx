@@ -10,9 +10,11 @@ import {
 	ShieldCheck,
 } from "lucide-react";
 import { simEventLog } from "../assets/simEventLog";
-import { hudLayoutStore, useHudLayout } from "../sim/hudLayout";
-import { SimSnapshot } from "../sim/types";
+import type { SimSnapshot } from "../sim/types";
 import { HudEditableFrame } from "./HudEditableFrame";
+import { hudLayoutStore } from "@/src/sim/hudLayout/HudLayout.ts";
+import { HudLayoutUtils } from "@/src/sim/hudLayout/HudLayoutUtils.ts";
+import useHudLayout = HudLayoutUtils.useHudLayout;
 
 export interface TopStatusHudProps {
 	snapshot: SimSnapshot;

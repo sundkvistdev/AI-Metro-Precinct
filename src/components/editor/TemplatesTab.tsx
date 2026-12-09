@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Brain, Building2, Car, Download, Keyboard, Plus, Save, Sliders, UserPlus, Volume2 } from "lucide-react";
-import { AIGoalRuleDef, EngineConfigAsset, KeybindActionId, SimEventId } from "../../assets/assetTypes";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
-import { DEFAULT_EVENT_BINDINGS, SIM_EVENT_DEFINITIONS } from "../../sim/eventBindings";
-import { DEFAULT_KEYBINDS, formatKeyCode, KEYBIND_ACTIONS } from "../../sim/keybinds";
+import type { AIGoalRuleDef, EngineConfigAsset, KeybindActionId, SimEventId } from "../../assets/assetTypes";
 import { downloadJsonText } from "./editorFileUtils";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
+import { KeybindUtils } from "@/src/sim/keybind/KeybindUtils.ts";
+import { EventBinding } from "@/src/sim/eventBinding/EventBinding.ts";
+import { DEFAULT_KEYBINDS, KEYBIND_ACTIONS } from "@/src/sim/keybind/Keybind.ts";
+import formatKeyCode = KeybindUtils.formatKeyCode;
+import SIM_EVENT_DEFINITIONS = EventBinding.SIM_EVENT_DEFINITIONS;
+import DEFAULT_EVENT_BINDINGS = EventBinding.DEFAULT_EVENT_BINDINGS;
 
 export interface TemplatesTabProps {
 	controller: DevEditorController | null;

@@ -15,10 +15,11 @@ import {
 	Type,
 	Upload,
 } from "lucide-react";
-import { ProceduralTextureAsset, TextureLayerOp } from "../../assets/assetTypes";
+import type { ProceduralTextureAsset, TextureLayerOp } from "../../assets/assetTypes";
 import { renderJsonTextureToCanvas } from "../../assets/jsonTextureRenderer";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
 import { downloadJsonText, readFileAsText } from "./editorFileUtils";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface TextureEditorTabProps {
 	controller: DevEditorController | null;

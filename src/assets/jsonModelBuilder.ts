@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import {
+import type {
 	CompiledBinaryMeshNode,
 	CrashPartSpec,
 	HingePartSpec,

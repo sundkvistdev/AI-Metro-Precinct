@@ -8,7 +8,7 @@ import type {
 	ProceduralModelAsset,
 	SeatPartSpec,
 } from "../assets/assetTypes.ts";
-import HuffmanCodec from "./HuffmanCodec.mts";
+import { HuffmanCodec } from "./HuffmanCodec.mts";
 import {
 	type TessellatedGeometryData,
 	type TessellatedMeshNode,
@@ -414,5 +414,3 @@ export class BinaryModelCodec {
 		};
 	}
 }
-
-export default BinaryModelCodec;

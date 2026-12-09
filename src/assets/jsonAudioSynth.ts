@@ -1,8 +1,9 @@
 import * as THREE from "three";
-import { resolveEventAudio } from "../sim/eventBindings";
 import { SirenPattern } from "../sim/types";
-import { EngineConfigAsset, ImportedMediaAsset, ProceduralAudioAsset } from "./assetTypes";
+import type { EngineConfigAsset, ImportedMediaAsset, ProceduralAudioAsset } from "./assetTypes";
 import { mulberry32 } from "./prng";
+import { EventBindingUtils } from "@/src/sim/eventBinding/EventBindingUtils.ts";
+import resolveEventAudio = EventBindingUtils.resolveEventAudio;
 
 export type AudioVoiceQuality = "low" | "normal" | "high";
 

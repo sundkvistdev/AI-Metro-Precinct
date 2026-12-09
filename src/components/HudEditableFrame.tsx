@@ -1,6 +1,11 @@
 import React, { useEffect, useRef } from "react";
 import { GripVertical, Move } from "lucide-react";
-import { hudLayoutStore, HudWidgetId, HudWidgetLayout, useHudLayout } from "../sim/hudLayout";
+import { HudLayoutTypes } from "@/src/sim/hudLayout/HudLayoutTypes.ts";
+import { HudLayoutUtils } from "@/src/sim/hudLayout/HudLayoutUtils.ts";
+import { hudLayoutStore } from "@/src/sim/hudLayout/HudLayout.ts";
+import HudWidgetId = HudLayoutTypes.HudWidgetId;
+import useHudLayout = HudLayoutUtils.useHudLayout;
+import HudWidgetLayout = HudLayoutTypes.HudWidgetLayout;
 
 export interface HudEditableFrameProps {
 	widgetId: HudWidgetId;

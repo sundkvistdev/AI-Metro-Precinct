@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Crosshair, Maximize, Minus, Plus } from "lucide-react";
-import { SimSnapshot } from "../sim/types";
+import type { SimSnapshot } from "../sim/types";
 import { DraggableResizableWindow } from "./DraggableResizableWindow";
-import { drawVectorRadar, getMapDefaultViewport, RadarViewport } from "./radarRenderer";
+import type { RadarViewport } from "./radarRenderer";
+import { drawVectorRadar, getMapDefaultViewport } from "./radarRenderer";
 
 export interface MapDialogProps {
 	open: boolean;

@@ -1,4 +1,4 @@
-import { RadarLiveSnapshot, RadarStaticMapData } from "../sim/types";
+import type { RadarLiveSnapshot, RadarStaticMapData } from "../sim/types";
 
 export interface RadarViewport {
 	cx: number;

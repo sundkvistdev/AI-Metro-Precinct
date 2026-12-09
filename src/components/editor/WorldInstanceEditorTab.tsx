@@ -17,8 +17,9 @@ import {
 	Volume2,
 	Wrench,
 } from "lucide-react";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
-import { AIDebugFlags } from "../../sim/types";
+import type { AIDebugFlags } from "../../sim/types";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface WorldInstanceEditorTabProps {
 	controller: DevEditorController | null;

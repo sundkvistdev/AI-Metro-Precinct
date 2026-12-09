@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, FolderArchive, RefreshCw } from "lucide-react";
-import { LoadedJsonAssets } from "../assets/assetTypes";
-import { SimSnapshot } from "../sim/types";
+import type { LoadedJsonAssets } from "../assets/assetTypes";
+import type { SimSnapshot } from "../sim/types";
 
 export interface AssetManagerPaneProps {
 	snapshot: SimSnapshot;

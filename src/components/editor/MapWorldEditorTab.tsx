@@ -14,9 +14,10 @@ import {
 	Trash2,
 	Upload,
 } from "lucide-react";
-import { MapBuildingDef, RoadNodePriority, RoadNodeType, RoadSignStyle } from "../../assets/assetTypes";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
+import type { MapBuildingDef, RoadNodePriority, RoadNodeType, RoadSignStyle } from "../../assets/assetTypes";
 import { downloadJsonText, readFileAsText } from "./editorFileUtils";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 type MapSubMode = "objects" | "signs" | "roads" | "buildings";
 

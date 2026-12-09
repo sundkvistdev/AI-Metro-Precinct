@@ -1,36 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AssetIssue, AssetLoadResult } from "./assets/assetTypes";
+import type { AssetIssue, AssetLoadResult } from "./assets/assetTypes";
 import {
 	exportAssetBundleToSmpk,
 	exportAssetBundleToZip,
 	loadAssetBundleFromFile,
 	loadJsonAssetBundle,
 } from "./assets/jsonAssetLoader";
-import { validateAssetPackLive, ValidationIssue } from "./assets/packValidator";
+import type { ValidationIssue } from "./assets/packValidator";
+import { validateAssetPackLive } from "./assets/packValidator";
 import { simEventLog } from "./assets/simEventLog";
 import { BottomControlBar } from "./components/BottomControlBar";
 import { ErrorDialog } from "./components/ErrorDialog";
 import { EventLogDialog } from "./components/EventLogDialog";
-import { MainMenu, MainMenuSettings } from "./components/MainMenu";
+import type { MainMenuSettings } from "./components/MainMenu";
+import { MainMenu } from "./components/MainMenu";
 import { MapDialog } from "./components/MapDialog";
 import { MinimapRadar } from "./components/MinimapRadar";
-import { SidebarPaneId, SidebarPanel } from "./components/SidebarPanel";
+import type { SidebarPaneId } from "./components/SidebarPanel";
+import { SidebarPanel } from "./components/SidebarPanel";
 import { TopStatusHud } from "./components/TopStatusHud";
 import { ValidatorDialog } from "./components/ValidatorDialog";
-import { DevEditorState } from "./sim/devEditorController";
-import { eventBindingStore } from "./sim/eventBindings";
-import { keybindStore } from "./sim/keybinds";
-import { PoliceSimEngine } from "./sim/PoliceSimEngine";
+import { keybindStore } from "@/src/sim/keybind/Keybind.ts";
+import type {
+	LightbarStage,
+	SimSnapshot
+} from "./sim/types";
 import {
 	BackupMode,
 	CameraMode,
 	DrivingMode,
 	LightbarMode,
-	LightbarStage,
-	SimSnapshot,
 	SirenPattern,
 	WeatherCondition,
 } from "./sim/types";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
+import { EventBinding } from "@/src/sim/eventBinding/EventBinding.ts";
+import { PoliceSimEngine } from "@/src/sim/simEngine/SimEngine.ts";
+import eventBindingStore = EventBinding.eventBindingStore;
 
 type ScreenState = "menu" | "playing" | "exited";
 
@@ -101,7 +107,7 @@ const INITIAL_SNAPSHOT: SimSnapshot = {
 	},
 };
 
-export default function App() {
+export function App() {
 	const mountRef = useRef<HTMLDivElement | null>(null);
 	const engineRef = useRef<PoliceSimEngine | null>(null);
 

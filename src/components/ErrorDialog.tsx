@@ -1,6 +1,6 @@
 import React from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { AssetIssue } from "../assets/assetTypes";
+import type { AssetIssue } from "../assets/assetTypes";
 import { DraggableResizableWindow } from "./DraggableResizableWindow";
 
 export interface ErrorDialogProps {

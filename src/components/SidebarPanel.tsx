@@ -22,23 +22,32 @@ import {
 	VolumeX,
 	Wrench,
 } from "lucide-react";
-import { KeybindActionId, LoadedJsonAssets } from "../assets/assetTypes";
-import { hudLayoutStore, HudWidgetId, useHudLayout } from "../sim/hudLayout";
-import { formatKeyCode, KEYBIND_ACTIONS, keybindStore, useKeybinds } from "../sim/keybinds";
+import type { KeybindActionId, LoadedJsonAssets } from "../assets/assetTypes";
 import { HudEditableFrame } from "./HudEditableFrame";
 import { DraggableResizableWindow } from "./DraggableResizableWindow";
+import type {
+	LightbarStage,
+	SimSnapshot} from "../sim/types";
 import {
 	BackupMode,
 	CameraMode,
 	DrivingMode,
-	LightbarStage,
-	SimSnapshot,
 	SirenPattern,
 	UnitStatus,
 	WeatherCondition,
 } from "../sim/types";
 import { AssetManagerPane } from "./AssetManagerPane";
-import { DevToolsPane, DevToolsPaneProps } from "./DevToolsPane";
+import type { DevToolsPaneProps } from "./DevToolsPane";
+import { DevToolsPane } from "./DevToolsPane";
+import { KeybindUtils } from "@/src/sim/keybind/KeybindUtils.ts";
+import { KEYBIND_ACTIONS, keybindStore } from "@/src/sim/keybind/Keybind.ts";
+import { hudLayoutStore } from "@/src/sim/hudLayout/HudLayout.ts";
+import { HudLayoutTypes } from "@/src/sim/hudLayout/HudLayoutTypes.ts";
+import { HudLayoutUtils } from "@/src/sim/hudLayout/HudLayoutUtils.ts";
+import useKeybinds = KeybindUtils.useKeybinds;
+import formatKeyCode = KeybindUtils.formatKeyCode;
+import HudWidgetId = HudLayoutTypes.HudWidgetId;
+import useHudLayout = HudLayoutUtils.useHudLayout;
 
 export type SidebarPaneId =
 	| "units"

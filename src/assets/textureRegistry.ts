@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AssetIssue, ImportedMediaAsset, LoadedJsonAssets } from "./assetTypes";
+import type { AssetIssue, ImportedMediaAsset, LoadedJsonAssets } from "./assetTypes";
 import { renderJsonTexture } from "./jsonTextureRenderer";
 import { mulberry32 } from "./prng";
 

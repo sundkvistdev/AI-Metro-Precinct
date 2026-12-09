@@ -1,9 +1,11 @@
 import React, { useEffect, useRef } from "react";
 import { Maximize2 } from "lucide-react";
-import { useHudLayout } from "../sim/hudLayout";
-import { SimSnapshot } from "../sim/types";
+import type { SimSnapshot } from "../sim/types";
 import { HudEditableFrame } from "./HudEditableFrame";
-import { computeAutoMinimapViewport, drawVectorRadar, RadarViewport } from "./radarRenderer";
+import type { RadarViewport } from "./radarRenderer";
+import { computeAutoMinimapViewport, drawVectorRadar } from "./radarRenderer";
+import { HudLayoutUtils } from "@/src/sim/hudLayout/HudLayoutUtils.ts";
+import useHudLayout = HudLayoutUtils.useHudLayout;
 
 export interface MinimapRadarProps {
 	snapshot: SimSnapshot;

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ImportedMediaAsset, ProceduralTextureAsset, TextureLayerOp } from "./assetTypes";
+import type { ImportedMediaAsset, ProceduralTextureAsset, TextureLayerOp } from "./assetTypes";
 import { mulberry32 } from "./prng";
 
 function drawMagentaStampFallback(

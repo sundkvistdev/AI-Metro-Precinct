@@ -10,12 +10,21 @@ import {
 	RefreshCw,
 	RotateCcw,
 } from "lucide-react";
-import { AssetLoadResult, KeybindActionId } from "../assets/assetTypes";
-import { AudioVoiceQuality } from "../assets/jsonAudioSynth";
-import { hudLayoutStore, HudWidgetId, useHudLayout } from "../sim/hudLayout";
-import { formatKeyCode, KEYBIND_ACTIONS, keybindStore, useKeybinds } from "../sim/keybinds";
-import { assetIdToLightbarMode } from "../sim/lightbarSystem";
-import { BackupMode, DrivingMode, LightbarMode, SirenPattern, WeatherCondition } from "../sim/types";
+import type { AssetLoadResult, KeybindActionId } from "../assets/assetTypes";
+import type { AudioVoiceQuality } from "../assets/jsonAudioSynth";
+import type { LightbarMode} from "../sim/types";
+import { BackupMode, DrivingMode, SirenPattern, WeatherCondition } from "../sim/types";
+import { KeybindUtils } from "@/src/sim/keybind/KeybindUtils.ts";
+import { KEYBIND_ACTIONS, keybindStore } from "@/src/sim/keybind/Keybind.ts";
+import { hudLayoutStore } from "@/src/sim/hudLayout/HudLayout.ts";
+import { HudLayoutTypes } from "@/src/sim/hudLayout/HudLayoutTypes.ts";
+import { HudLayoutUtils } from "@/src/sim/hudLayout/HudLayoutUtils.ts";
+import { LightbarUtils } from "@/src/sim/lightbar/LightbarUtils.ts";
+import useKeybinds = KeybindUtils.useKeybinds;
+import formatKeyCode = KeybindUtils.formatKeyCode;
+import HudWidgetId = HudLayoutTypes.HudWidgetId;
+import useHudLayout = HudLayoutUtils.useHudLayout;
+import assetIdToLightbarMode = LightbarUtils.assetIdToLightbarMode;
 
 export interface MainMenuSettings {
 	initialMapId: string;

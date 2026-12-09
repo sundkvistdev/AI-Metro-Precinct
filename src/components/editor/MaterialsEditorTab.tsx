@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Check, Plus, Save, Trash2 } from "lucide-react";
-import { ModelMaterialDef } from "../../assets/assetTypes";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
+import type { ModelMaterialDef } from "../../assets/assetTypes";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 export interface MaterialsEditorTabProps {
 	controller: DevEditorController | null;

@@ -16,7 +16,7 @@ import {
 	Trash2,
 	Upload,
 } from "lucide-react";
-import {
+import type {
 	CrashPartRole,
 	HingePartSpec,
 	ModelCategory,
@@ -24,8 +24,9 @@ import {
 	ModelPartDef,
 	SeatPartSpec,
 } from "../../assets/assetTypes";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
 import { downloadJsonText, readFileAsText } from "./editorFileUtils";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
 
 type ModelSection = "tree" | "inspector" | "materials" | "flags";
 

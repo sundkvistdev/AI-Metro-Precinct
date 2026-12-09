@@ -283,5 +283,3 @@ export class HuffmanCodec {
 		return out;
 	}
 }
-
-export default HuffmanCodec;

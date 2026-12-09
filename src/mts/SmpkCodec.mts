@@ -1,4 +1,4 @@
-import HuffmanCodec from "./HuffmanCodec.mts";
+import { HuffmanCodec } from "./HuffmanCodec.mts";
 
 const SMPK_MAGIC = [0x53, 0x4d, 0x50, 0x4b]; // "SMPK"
 const SMPK_VERSION = 1;
@@ -1788,5 +1788,3 @@ export class SmpkCodec {
 		};
 	}
 }
-
-export default SmpkCodec;

@@ -1,10 +1,13 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Download, FileAudio, Play, Plus, Save, Square, Trash2, Upload, Volume2 } from "lucide-react";
-import { ProceduralAudioAsset, SimEventId } from "../../assets/assetTypes";
+import type { ProceduralAudioAsset, SimEventId } from "../../assets/assetTypes";
 import { mulberry32 } from "../../assets/prng";
-import { DevEditorController, DevEditorState } from "../../sim/devEditorController";
-import { DEFAULT_EVENT_BINDINGS, SIM_EVENT_DEFINITIONS } from "../../sim/eventBindings";
 import { downloadJsonText, readFileAsText } from "./editorFileUtils";
+import type { DevEditorController } from "@/src/sim/devEditor/DevEditorController.ts";
+import type { DevEditorState } from "@/src/sim/devEditor/DevEditorState.ts";
+import { EventBinding } from "@/src/sim/eventBinding/EventBinding.ts";
+import SIM_EVENT_DEFINITIONS = EventBinding.SIM_EVENT_DEFINITIONS;
+import DEFAULT_EVENT_BINDINGS = EventBinding.DEFAULT_EVENT_BINDINGS;
 
 export interface AudioEditorTabProps {
 	controller: DevEditorController | null;

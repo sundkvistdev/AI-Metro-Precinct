@@ -974,5 +974,3 @@ export class TextureCompiler {
 		};
 	}
 }
-
-export default TextureCompiler;

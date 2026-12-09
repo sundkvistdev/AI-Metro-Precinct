@@ -6,6 +6,11 @@ import { defineConfig } from "vite";
 
 export default defineConfig(() => {
 	return {
+		build: {
+			rolldownOptions: {
+				shimMissingExports: true,
+			},
+		},
 		plugins: [
 			react(),
 			tailwindcss(),

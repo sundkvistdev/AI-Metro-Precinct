@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import {
+import type {
 	AssetIssue,
 	AssetLoadResult,
 	AssetManifest,
@@ -18,7 +18,7 @@ import {
 	VehicleAssetDef,
 } from "./assetTypes";
 import { decodeBobjBinaryModel } from "./binaryModelDecoder";
-import SmpkCodec, { type SmpkInputFile, type SmpkUnpackedEntry } from "../mts/SmpkCodec.mts";
+import { SmpkCodec, type SmpkInputFile, type SmpkUnpackedEntry } from "../mts/SmpkCodec.mts";
 import { simEventLog } from "./simEventLog";
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {

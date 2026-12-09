@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { ArrowUpRight, CheckCircle2, ShieldAlert } from "lucide-react";
-import { ValidationIssue, ValidationSeverity } from "../assets/packValidator";
+import type { ValidationIssue, ValidationSeverity } from "../assets/packValidator";
 import { DraggableResizableWindow } from "./DraggableResizableWindow";
 
 export interface ValidatorDialogProps {
